@@ -65,6 +65,13 @@ env "${CONFIG_ENV[@]}" "${CMAKE_BIN}" -S "${ROOT}" -B "${BUILD_DIR}" \
 
 VST3="${BUILD_DIR}/Mitosis_artefacts/Release/VST3/MITOSIS.vst3"
 EXE="${BUILD_DIR}/Mitosis_artefacts/Release/Standalone/MITOSIS.exe"
+VST3_BINARY="${VST3}/Contents/x86_64-win/MITOSIS.vst3"
+
+# Strip the release binaries: symbols/debug info account for several MB.
+STRIP_BIN="${MINGW_PREFIX}/bin/x86_64-w64-mingw32-strip"
+if [ -x "${STRIP_BIN}" ]; then
+    "${STRIP_BIN}" --strip-unneeded "${EXE}" "${VST3_BINARY}" || true
+fi
 
 echo
 echo "VST3       : ${VST3}"

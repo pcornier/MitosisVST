@@ -12,3 +12,5 @@ dist/
 compile_commands.json
 CMakeUserPresets.json
 *.log
+build-msvc/
+dist-msvc/

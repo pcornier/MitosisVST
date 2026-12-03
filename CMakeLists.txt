@@ -2,6 +2,12 @@ cmake_minimum_required(VERSION 3.22)
 
 project(MitosisVST VERSION 0.1.0 LANGUAGES C CXX)
 
+# MSVC: link the C/C++ runtime statically (/MT) so the plugin does not depend
+# on the VC++ Redistributable. This is also required for a single-file VST3.
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 if(WIN32)
     enable_language(RC)
 endif()
@@ -55,6 +61,13 @@ if(EXISTS "${MITOSIS_JUCE_PATCH}" AND EXISTS "${MITOSIS_JUCE_DIR}/.git")
         endif()
         message(STATUS "Applied JUCE 8.0.15 local patches")
     endif()
+endif()
+
+# Release size: allow the linker to drop unused functions/data (JUCE and the
+# VST3 SDK contain a lot of optional code paths).
+if(MINGW)
+    add_compile_options(-ffunction-sections -fdata-sections)
+    add_link_options(-Wl,--gc-sections)
 endif()
 
 add_subdirectory(JUCE)
@@ -119,16 +132,37 @@ target_compile_options(Mitosis PRIVATE
 
 if(WIN32)
     # WebView2 (Edge) backend on Windows 10/11. The SDK headers live in
-    # ThirdParty/WebView2; the loader DLL is shipped next to the binaries.
+    # ThirdParty/WebView2.
     set(MITOSIS_WEBVIEW2_DIR "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/WebView2")
     target_compile_definitions(Mitosis PUBLIC
         JUCE_USE_WIN_WEBVIEW2=1
         # The Windows Media SDK header (wmsdk.h) is missing from MinGW-w64;
         # the plugin only needs WAV/AIFF/FLAC/MP3/Ogg decoding.
         JUCE_USE_WINDOWS_MEDIA_FORMAT=0)
-    target_include_directories(Mitosis PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/win-sdk/include"
-        "${MITOSIS_WEBVIEW2_DIR}/include")
+    if(MINGW)
+        target_include_directories(Mitosis PRIVATE "${MITOSIS_WEBVIEW2_DIR}/include")
+        # MinGW lacks a few recent Windows headers; WinCompat supplies the
+        # missing Direct2D GUID. Never compile these with MSVC (duplicates).
+        target_include_directories(Mitosis PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/win-sdk/include")
+        target_sources(Mitosis PRIVATE Source/WinCompat.cpp)
+    else()
+        # MSVC: use the pristine WebView2 SDK headers (the ThirdParty copy is
+        # patched for MinGW and redefines Microsoft::WRL helpers).
+        set(MITOSIS_WEBVIEW2_INCLUDE_MSVC "${MITOSIS_WEBVIEW2_DIR}/include-msvc")
+        if(NOT EXISTS "${MITOSIS_WEBVIEW2_INCLUDE_MSVC}/WebView2.h")
+            message(FATAL_ERROR "Headers WebView2 MSVC manquants dans ${MITOSIS_WEBVIEW2_INCLUDE_MSVC}")
+        endif()
+        target_include_directories(Mitosis PRIVATE "${MITOSIS_WEBVIEW2_INCLUDE_MSVC}")
+
+        # MSVC: link the loader statically -> self-contained plugin, no DLL.
+        set(MITOSIS_WEBVIEW2_STATIC_LIB "${MITOSIS_WEBVIEW2_DIR}/x64/WebView2LoaderStatic.lib")
+        if(NOT EXISTS "${MITOSIS_WEBVIEW2_STATIC_LIB}")
+            message(FATAL_ERROR "WebView2LoaderStatic.lib manquant dans ${MITOSIS_WEBVIEW2_DIR}/x64")
+        endif()
+        target_compile_definitions(Mitosis PUBLIC JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1)
+        target_link_libraries(Mitosis PRIVATE "${MITOSIS_WEBVIEW2_STATIC_LIB}")
+    endif()
 endif()
 
 target_sources(Mitosis PRIVATE
@@ -191,39 +225,55 @@ if(WIN32)
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/cmake/moduleinfo.json.in"
                    "${CMAKE_CURRENT_BINARY_DIR}/moduleinfo.json" @ONLY)
 
-    add_custom_command(TARGET Mitosis_VST3 POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:Mitosis_VST3>"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                "${MITOSIS_WEBVIEW2_DIR}/x64/WebView2Loader.dll"
-                "$<TARGET_FILE_DIR:Mitosis_VST3>/WebView2Loader.dll"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:Mitosis_VST3>/../Resources"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                "${CMAKE_CURRENT_BINARY_DIR}/moduleinfo.json"
-                "$<TARGET_FILE_DIR:Mitosis_VST3>/../Resources/moduleinfo.json"
-        VERBATIM)
+    if(MINGW)
+        add_custom_command(TARGET Mitosis_VST3 POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:Mitosis_VST3>"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    "${MITOSIS_WEBVIEW2_DIR}/x64/WebView2Loader.dll"
+                    "$<TARGET_FILE_DIR:Mitosis_VST3>/WebView2Loader.dll"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:Mitosis_VST3>/../Resources"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    "${CMAKE_CURRENT_BINARY_DIR}/moduleinfo.json"
+                    "$<TARGET_FILE_DIR:Mitosis_VST3>/../Resources/moduleinfo.json"
+            VERBATIM)
 
-    # MinGW does not honour the MSVC #pragma comment(lib, ...) autolinking, so
-    # list the Windows system libraries explicitly.
-    target_link_libraries(Mitosis PRIVATE
-        kernel32 user32 gdi32 advapi32 shell32 shlwapi
-        ole32 oleaut32 uuid comctl32 imm32 oleacc uxtheme dwmapi
-        winmm wininet winhttp ws2_32 version iphlpapi crypt32
-        shcore d2d1 dwrite dxgi d3d11 dcomp sapi dbghelp ksuser)
-
-    target_sources(Mitosis PRIVATE Source/WinCompat.cpp)
+        # MinGW does not honour the MSVC #pragma comment(lib, ...) autolinking,
+        # so list the Windows system libraries explicitly.
+        target_link_libraries(Mitosis PRIVATE
+            kernel32 user32 gdi32 advapi32 shell32 shlwapi
+            ole32 oleaut32 uuid comctl32 imm32 oleacc uxtheme dwmapi
+            winmm wininet winhttp ws2_32 version iphlpapi crypt32
+            shcore d2d1 dwrite dxgi d3d11 dcomp sapi dbghelp ksuser)
+    else()
+        add_custom_command(TARGET Mitosis_VST3 POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:Mitosis_VST3>/../Resources"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    "${CMAKE_CURRENT_BINARY_DIR}/moduleinfo.json"
+                    "$<TARGET_FILE_DIR:Mitosis_VST3>/../Resources/moduleinfo.json"
+            VERBATIM)
+    endif()
 
     # Embed the Common Controls v6 manifest so TaskDialogIndirect resolves.
-    set(MITOSIS_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/Resources/win/MITOSIS.manifest")
-    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/Resources/win/MITOSIS.rc.in"
-                   "${CMAKE_CURRENT_BINARY_DIR}/MITOSIS.rc" @ONLY)
-    target_sources(Mitosis_VST3 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/MITOSIS.rc")
-    target_sources(Mitosis_Standalone PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/MITOSIS.rc")
+    if(MINGW)
+        # MinGW does not generate a manifest: embed ours via the resource file.
+        set(MITOSIS_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/Resources/win/MITOSIS.manifest")
+        configure_file("${CMAKE_CURRENT_SOURCE_DIR}/Resources/win/MITOSIS.rc.in"
+                       "${CMAKE_CURRENT_BINARY_DIR}/MITOSIS.rc" @ONLY)
+        target_sources(Mitosis_VST3 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/MITOSIS.rc")
+        target_sources(Mitosis_Standalone PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/MITOSIS.rc")
+    else()
+        # MSVC: let the linker generate the manifest, and add the Common
+        # Controls dependency with a linker pragma (no duplicate resource).
+        target_sources(Mitosis PRIVATE Source/WinManifest.cpp)
+    endif()
 
-    add_custom_command(TARGET Mitosis_Standalone POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                "${MITOSIS_WEBVIEW2_DIR}/x64/WebView2Loader.dll"
-                "$<TARGET_FILE_DIR:Mitosis_Standalone>/WebView2Loader.dll"
-        VERBATIM)
+    if(MINGW)
+        add_custom_command(TARGET Mitosis_Standalone POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    "${MITOSIS_WEBVIEW2_DIR}/x64/WebView2Loader.dll"
+                    "$<TARGET_FILE_DIR:Mitosis_Standalone>/WebView2Loader.dll"
+            VERBATIM)
+    endif()
 endif()
 
 # -----------------------------------------------------------------------------
