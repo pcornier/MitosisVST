@@ -15186,8 +15186,12 @@ function bindEvents() {
     ampSyncBtn.addEventListener('click', () => {
         const g = population[activeEditorIndex];
         if (!g) return;
-        const key = ampEnvTarget === 'b' ? 'ampSyncB' : 'ampSyncA';
-        g[key] = !ampSyncOn(g, ampEnvTarget);
+        // ampEnvTarget vaut 'a'/'b' : ampSyncOn attend 'ampA'/'ampB'. Utiliser
+        // la mauvaise forme faisait lire le SYNC de l'ENV A, donc le bouton de
+        // l'ENV B ne pouvait pas être basculé dans les deux sens.
+        const kind = ampEnvKind();
+        const key = kind === 'ampB' ? 'ampSyncB' : 'ampSyncA';
+        g[key] = !ampSyncOn(g, kind);
         ampSyncBtn.classList.toggle('active', g[key]);
         renderAmpDivKnob();
         drawAmpEnvelope();
