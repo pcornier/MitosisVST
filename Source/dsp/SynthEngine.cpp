@@ -579,6 +579,7 @@ void SynthEngine::updateScope (const juce::AudioBuffer<float>& buffer, int n)
         vi.midi = slot.voice->getMidi();
         vi.envA = t.envA; vi.envB = t.envB; vi.env2 = t.env2; vi.env3 = t.env3;
         vi.gain = t.gain;
+        vi.noise = t.noise; vi.noiseCount = t.noiseCount;
         vi.released = slot.voice->isReleasing();
     }
 }

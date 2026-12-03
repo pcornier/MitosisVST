@@ -417,6 +417,14 @@ void MitosisAudioProcessorEditor::sendTelemetry()
         vo->setProperty ("env3", (double) v.env3);
         vo->setProperty ("gain", (double) v.gain);
         vo->setProperty ("released", v.released);
+        if (v.noiseCount > 0)
+        {
+            juce::Array<juce::var> noise;
+            noise.ensureStorageAllocated (v.noiseCount);
+            for (int k = 0; k < v.noiseCount; ++k)
+                noise.add ((double) v.noise[(size_t) k]);
+            vo->setProperty ("noise", juce::var (noise));
+        }
         voices.add (juce::var (vo));
     }
     obj->setProperty ("voices", juce::var (voices));

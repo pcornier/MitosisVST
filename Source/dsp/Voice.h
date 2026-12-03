@@ -39,11 +39,16 @@ public:
                  const float* lfo1, const float* lfo2, float pitchBendCents, float pitchBendRangeCents);
 
     // Telemetry (read on the message thread through a lock-free snapshot in SynthEngine)
+    static constexpr int kNoiseTelemetrySamples = 64;
+
     struct Telemetry
     {
         float envA = 0.0f, envB = 0.0f, env2 = 0.0f, env3 = 0.0f;
         float cutoffA = 0.0f, cutoffB = 0.0f;
         float gain = 0.0f;
+        // Derniers échantillons du bruit (avant bandpass), pour l'affichage.
+        std::array<float, kNoiseTelemetrySamples> noise {};
+        int noiseCount = 0;
     };
     Telemetry getTelemetry() const noexcept { return telemetry; }
 
@@ -114,6 +119,10 @@ private:
     double noiseDecayTime = 0.0;
     float noiseEnvGain = 0.0f;
     double noiseDecayPos = 0.0;
+    // Ring buffer des échantillons de bruit pour la télémétrie.
+    std::array<float, kNoiseTelemetrySamples> noiseTelRing {};
+    int noiseTelPos = 0;
+    int noiseTelFilled = 0;
 
     // One filter chain per stereo channel: the voice is no longer summed to
     // mono, so unison spread and the master WIDTH control have real side

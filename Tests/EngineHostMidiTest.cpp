@@ -1246,6 +1246,37 @@ int main()
                    "ENV3 can raise the noise level", modulated);
         }
 
+        // La télémétrie doit transporter de vrais échantillons de bruit pour
+        // l'affichage de la courbe NOISE.
+        {
+            VoiceSpec vs = makeSpec();
+            vs.osc1.type = OscType::Off; vs.osc1.level = 0;
+            vs.osc2.type = OscType::Off; vs.osc2.level = 0; vs.sub.level = 0;
+            vs.noise.type = NoiseType::White;
+            vs.noise.level = 0.9f; vs.noise.decay = 0.0f; vs.noise.freq = 5000.0f;
+            vs.filterA.type = FilterType::Off; vs.filterB.type = FilterType::Off;
+            vs.filterBActive = false;
+            SynthEngine e;
+            e.prepare (48000.0, 512);
+            juce::AudioBuffer<float> buf (2, 512);
+            e.noteOn (vs, juce::String ("noise-telemetry"), 1);
+            buf.clear();
+            e.render (buf);
+            const auto snap = e.getSnapshot();
+            float noisePeak = 0.0f;
+            int noiseCount = 0;
+            if (snap.voiceCount > 0)
+            {
+                noiseCount = snap.voices[0].noiseCount;
+                for (int i = 0; i < noiseCount; ++i)
+                    noisePeak = std::max (noisePeak, std::abs (snap.voices[0].noise[(size_t) i]));
+            }
+            std::cout << "          noise telemetry count=" << noiseCount
+                      << " peak=" << noisePeak << "\n";
+            check (noiseCount > 8 && noisePeak > 0.001f,
+                   "noise telemetry streams samples", noisePeak);
+        }
+
         // Cas exact d'une HIHAT générée : filtre A comb+ (masque OSC), bruit
         // non routé (dry), filtre B bandpass en série.
         {

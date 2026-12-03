@@ -196,6 +196,9 @@ void Voice::start (const VoiceSpec& s, int midiNote, float velocity,
         combDampA[ch].reset(); combDampB[ch].reset();
     }
     noiseBandpass.reset();
+    noiseTelPos = 0;
+    noiseTelFilled = 0;
+    telemetry.noiseCount = 0;
     pink0 = pink1 = pink2 = pink3 = pink4 = pink5 = pink6 = 0.0f;
     brown = 0.0f;
     coeffCounter = 0;
@@ -682,6 +685,14 @@ void Voice::render (juce::AudioBuffer<float>& bus, int startSample, int numSampl
                     : 0.0001f);
             noiseDecayPos += (double) dt;
             float n = noiseSample();
+            // Capture du bruit brut (avant bandpass) pour l'affichage : la
+            // couleur (white/pink/brown) est ainsi fidèle, sans le ring du filtre.
+            if ((i & 7) == 0)
+            {
+                noiseTelRing[(size_t) noiseTelPos] = n;
+                noiseTelPos = (noiseTelPos + 1) % kNoiseTelemetrySamples;
+                if (noiseTelFilled < kNoiseTelemetrySamples) ++noiseTelFilled;
+            }
             const float cutoff = clampf (spec.noise.freq + modValue (DstNoiseFreq, src) * 6000.0f, 120.0f, 12000.0f);
             if ((coeffCounter & 31) == 0)
                 noiseBandpass.setCoefficients (Biquad::Bandpass, cutoff, spec.customAttack ? 1.8 : 0.9, 0.0, sr);
@@ -888,6 +899,10 @@ void Voice::render (juce::AudioBuffer<float>& bus, int startSample, int numSampl
     telemetry.env2 = modEnv.current;
     telemetry.env3 = env3Env.current;
     telemetry.gain = voiceGain;
+    telemetry.noiseCount = noiseTelFilled;
+    const int noiseStart = (noiseTelPos - noiseTelFilled + kNoiseTelemetrySamples) % kNoiseTelemetrySamples;
+    for (int k = 0; k < noiseTelFilled; ++k)
+        telemetry.noise[(size_t) k] = noiseTelRing[(size_t) ((noiseStart + k) % kNoiseTelemetrySamples)];
 
     if (released && ! ampAEnv.active && ! ampBEnv.active && ! modEnv.active && ! env3Env.active)
         finished = true;

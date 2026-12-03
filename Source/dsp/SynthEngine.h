@@ -50,6 +50,8 @@ public:
         int id = 0;
         int midi = 60;
         float envA = 0.0f, envB = 0.0f, env2 = 0.0f, env3 = 0.0f, gain = 0.0f;
+        std::array<float, Voice::kNoiseTelemetrySamples> noise {};
+        int noiseCount = 0;
         bool released = false;
     };
 
