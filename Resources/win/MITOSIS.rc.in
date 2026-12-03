@@ -1,0 +1,4 @@
+// Embeds the Common Controls v6 manifest into the executable/DLL.
+// Without it, MinGW links TaskDialogIndirect against comctl32 v5 and Windows
+// refuses to start the process ("procedure entry point could not be located").
+1 24 "@MITOSIS_MANIFEST@"

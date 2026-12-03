@@ -1,0 +1,14 @@
+build/
+build-win/
+build-*/
+dist/
+*.zip
+.DS_Store
+
+# IDE / tooling
+.vs/
+.vscode/
+.idea/
+compile_commands.json
+CMakeUserPresets.json
+*.log

@@ -1,0 +1,249 @@
+cmake_minimum_required(VERSION 3.22)
+
+project(MitosisVST VERSION 0.1.0 LANGUAGES C CXX)
+
+if(WIN32)
+    enable_language(RC)
+endif()
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+# The VST3 manifest helper is a Windows binary when cross-compiling and cannot
+# run on the build host. moduleinfo.json is optional metadata, so skip the step
+# and ship a pre-generated copy instead.
+set(MITOSIS_VST3_AUTO_MANIFEST TRUE)
+if(CMAKE_CROSSCOMPILING)
+    set(MITOSIS_VST3_AUTO_MANIFEST FALSE)
+endif()
+
+
+# -----------------------------------------------------------------------------
+# Local build sysroot (this machine has no root access). The same paths are
+# used by the previous AuroraEQ build. A normal system-wide install is used when
+# the sysroot is absent.
+# -----------------------------------------------------------------------------
+if(UNIX AND NOT APPLE)
+    set(MITOSIS_SYSROOT "/tmp/opencode/tools/sysroot/usr")
+    if(EXISTS "${MITOSIS_SYSROOT}/include/freetype2/ft2build.h")
+        include_directories("${MITOSIS_SYSROOT}/include/freetype2" "${MITOSIS_SYSROOT}/include")
+        set(CMAKE_EXE_LINKER_FLAGS    "${CMAKE_EXE_LINKER_FLAGS} -L${MITOSIS_SYSROOT}/lib/x86_64-linux-gnu")
+        set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -L${MITOSIS_SYSROOT}/lib/x86_64-linux-gnu")
+        set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS} -L${MITOSIS_SYSROOT}/lib/x86_64-linux-gnu")
+    endif()
+endif()
+
+add_subdirectory(JUCE)
+
+# -----------------------------------------------------------------------------
+# UI resources
+# -----------------------------------------------------------------------------
+set(MITOSIS_UI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Resources/ui")
+set(MITOSIS_UI_ZIP "${CMAKE_CURRENT_BINARY_DIR}/mitosis-ui.zip")
+
+# The UI is embedded as a zip so the plugin is a single self-contained file.
+# Regenerate the archive when an asset changes by re-running CMake.
+file(GLOB_RECURSE MITOSIS_UI_FILES CONFIGURE_DEPENDS
+     "${MITOSIS_UI_DIR}/*")
+list(FILTER MITOSIS_UI_FILES EXCLUDE REGEX "/fonts/fonts-raw\\.css$")
+
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+execute_process(
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_ui_zip.py"
+            "${MITOSIS_UI_DIR}" "${MITOSIS_UI_ZIP}"
+    RESULT_VARIABLE MITOSIS_ZIP_RESULT)
+if(NOT MITOSIS_ZIP_RESULT EQUAL 0)
+    message(FATAL_ERROR "Unable to create ${MITOSIS_UI_ZIP}")
+endif()
+
+juce_add_binary_data(MitosisResources SOURCES
+    "${MITOSIS_UI_ZIP}"
+    "${MITOSIS_UI_DIR}/wavetables.bin")
+
+# -----------------------------------------------------------------------------
+# Plugin
+# -----------------------------------------------------------------------------
+juce_add_plugin(Mitosis
+    COMPANY_NAME              "Mitosis Audio"
+    BUNDLE_ID                 "com.mitosisaudio.mitosis"
+    PLUGIN_MANUFACTURER_CODE  Mito
+    PLUGIN_CODE               Mts1
+    FORMATS                   VST3 Standalone
+    PRODUCT_NAME              "MITOSIS"
+    DESCRIPTION               "Genetic wavetable synthesizer with a live breeder"
+    IS_SYNTH                  TRUE
+    NEEDS_MIDI_INPUT          TRUE
+    NEEDS_MIDI_OUTPUT         FALSE
+    IS_MIDI_EFFECT            FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+    COPY_PLUGIN_AFTER_BUILD   FALSE
+    PLUGIN_CATEGORY           "Instrument"
+    VST3_CATEGORIES           "Instrument Synth"
+    VST3_AUTO_MANIFEST        ${MITOSIS_VST3_AUTO_MANIFEST})
+
+target_compile_definitions(Mitosis PUBLIC
+    JUCE_WEB_BROWSER=1
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_DISPLAY_SPLASH_SCREEN=0
+    JUCE_STRICT_REFCOUNTEDPOINTER=1
+    JUCE_VST3_EMULATE_MIDI_CC_WITH_PARAMETERS=0
+    MITOSIS_UI_DIR="${MITOSIS_UI_DIR}")
+
+target_compile_options(Mitosis PRIVATE
+    $<$<CXX_COMPILER_ID:GNU>:-Wno-missing-field-initializers>)
+
+if(WIN32)
+    # WebView2 (Edge) backend on Windows 10/11. The SDK headers live in
+    # ThirdParty/WebView2; the loader DLL is shipped next to the binaries.
+    set(MITOSIS_WEBVIEW2_DIR "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/WebView2")
+    target_compile_definitions(Mitosis PUBLIC
+        JUCE_USE_WIN_WEBVIEW2=1
+        # The Windows Media SDK header (wmsdk.h) is missing from MinGW-w64;
+        # the plugin only needs WAV/AIFF/FLAC/MP3/Ogg decoding.
+        JUCE_USE_WINDOWS_MEDIA_FORMAT=0)
+    target_include_directories(Mitosis PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/win-sdk/include"
+        "${MITOSIS_WEBVIEW2_DIR}/include")
+endif()
+
+target_sources(Mitosis PRIVATE
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp
+    Source/dsp/Voice.cpp
+    Source/dsp/MasterFx.cpp
+    Source/dsp/SynthEngine.cpp
+    Source/dsp/Spec.cpp
+    Source/dsp/Performance.cpp)
+
+target_include_directories(Mitosis PRIVATE Source)
+
+target_link_libraries(Mitosis
+    PRIVATE
+        MitosisResources
+        juce::juce_audio_utils
+        juce::juce_dsp
+        juce::juce_gui_extra
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags)
+
+# GTK is needed by juce_gui_extra's WebBrowserComponent on Linux. The headers
+# live in the local sysroot on this machine; a normal system install is found
+# through the same pkg-config module.
+if(UNIX AND NOT APPLE)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(MITOSIS_FREETYPE REQUIRED freetype2)
+target_include_directories(Mitosis PRIVATE ${MITOSIS_FREETYPE_INCLUDE_DIRS})
+target_link_directories(Mitosis PRIVATE ${MITOSIS_FREETYPE_LIBRARY_DIRS})
+target_link_libraries(Mitosis PRIVATE ${MITOSIS_FREETYPE_LIBRARIES})
+
+pkg_check_modules(MITOSIS_FONTCONFIG REQUIRED fontconfig)
+target_include_directories(Mitosis PRIVATE ${MITOSIS_FONTCONFIG_INCLUDE_DIRS})
+target_link_directories(Mitosis PRIVATE ${MITOSIS_FONTCONFIG_LIBRARY_DIRS})
+target_link_libraries(Mitosis PRIVATE ${MITOSIS_FONTCONFIG_LIBRARIES})
+
+pkg_check_modules(MITOSIS_GTK3 REQUIRED gtk+-x11-3.0)
+target_include_directories(Mitosis PRIVATE ${MITOSIS_GTK3_INCLUDE_DIRS})
+target_link_directories(Mitosis PRIVATE ${MITOSIS_GTK3_LIBRARY_DIRS})
+target_link_libraries(Mitosis PRIVATE ${MITOSIS_GTK3_LIBRARIES})
+
+# WebKitGTK headers are required to compile juce_gui_extra's Linux backend.
+# The library itself is loaded with dlopen by JUCE, so only the headers are
+# added here.
+pkg_check_modules(MITOSIS_WEBKIT QUIET webkit2gtk-4.1)
+if(NOT MITOSIS_WEBKIT_FOUND)
+    pkg_check_modules(MITOSIS_WEBKIT REQUIRED webkit2gtk-4.0)
+endif()
+target_include_directories(Mitosis PRIVATE ${MITOSIS_WEBKIT_INCLUDE_DIRS})
+
+endif()
+
+# -----------------------------------------------------------------------------
+# Windows: WebView2 loader DLL + pre-generated VST3 moduleinfo.json.
+# The WebView2 runtime itself is provided by Windows 10/11.
+# -----------------------------------------------------------------------------
+if(WIN32)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/cmake/moduleinfo.json.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/moduleinfo.json" @ONLY)
+
+    add_custom_command(TARGET Mitosis_VST3 POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:Mitosis_VST3>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${MITOSIS_WEBVIEW2_DIR}/x64/WebView2Loader.dll"
+                "$<TARGET_FILE_DIR:Mitosis_VST3>/WebView2Loader.dll"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:Mitosis_VST3>/../Resources"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${CMAKE_CURRENT_BINARY_DIR}/moduleinfo.json"
+                "$<TARGET_FILE_DIR:Mitosis_VST3>/../Resources/moduleinfo.json"
+        VERBATIM)
+
+    # MinGW does not honour the MSVC #pragma comment(lib, ...) autolinking, so
+    # list the Windows system libraries explicitly.
+    target_link_libraries(Mitosis PRIVATE
+        kernel32 user32 gdi32 advapi32 shell32 shlwapi
+        ole32 oleaut32 uuid comctl32 imm32 oleacc uxtheme dwmapi
+        winmm wininet winhttp ws2_32 version iphlpapi crypt32
+        shcore d2d1 dwrite dxgi d3d11 dcomp sapi dbghelp ksuser)
+
+    target_sources(Mitosis PRIVATE Source/WinCompat.cpp)
+
+    # Embed the Common Controls v6 manifest so TaskDialogIndirect resolves.
+    set(MITOSIS_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/Resources/win/MITOSIS.manifest")
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/Resources/win/MITOSIS.rc.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/MITOSIS.rc" @ONLY)
+    target_sources(Mitosis_VST3 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/MITOSIS.rc")
+    target_sources(Mitosis_Standalone PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/MITOSIS.rc")
+
+    add_custom_command(TARGET Mitosis_Standalone POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${MITOSIS_WEBVIEW2_DIR}/x64/WebView2Loader.dll"
+                "$<TARGET_FILE_DIR:Mitosis_Standalone>/WebView2Loader.dll"
+        VERBATIM)
+endif()
+
+# -----------------------------------------------------------------------------
+# VST3 host test: loads the built bundle exactly like a DAW and checks the
+# host-MIDI signal path (no editor needed).
+# -----------------------------------------------------------------------------
+juce_add_console_app(MitosisHostTest PRODUCT_NAME "MitosisHostTest")
+
+target_sources(MitosisHostTest PRIVATE Tests/Vst3HostTest.cpp)
+
+target_compile_definitions(MitosisHostTest PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_PLUGINHOST_VST3=1
+    JUCE_STANDALONE_APPLICATION=1)
+
+target_link_libraries(MitosisHostTest PRIVATE
+    juce::juce_audio_utils
+    juce::juce_audio_processors
+    juce::juce_recommended_config_flags)
+
+add_dependencies(MitosisHostTest Mitosis_VST3)
+
+# -----------------------------------------------------------------------------
+# Native host-MIDI performance engine test (no VST host, no editor).
+# -----------------------------------------------------------------------------
+juce_add_console_app(MitosisEngineHostTest PRODUCT_NAME "MitosisEngineHostTest")
+
+target_sources(MitosisEngineHostTest PRIVATE
+    Tests/EngineHostMidiTest.cpp
+    Source/dsp/SynthEngine.cpp
+    Source/dsp/Voice.cpp
+    Source/dsp/MasterFx.cpp
+    Source/dsp/Spec.cpp
+    Source/dsp/Performance.cpp)
+target_include_directories(MitosisEngineHostTest PRIVATE Source)
+
+target_compile_definitions(MitosisEngineHostTest PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_STANDALONE_APPLICATION=1)
+
+target_link_libraries(MitosisEngineHostTest PRIVATE
+    juce::juce_audio_utils
+    juce::juce_dsp
+    juce::juce_recommended_config_flags)
