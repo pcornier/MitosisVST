@@ -14905,13 +14905,20 @@ function bindEvents() {
         mono: document.getElementById('btn-voice-mono'),
         legato: document.getElementById('btn-voice-legato')
     };
-    const setVoiceMode = mode => {
-        if (voiceMode === mode) return;
-        voiceMode = mode;
+    // L'état peut venir d'un preset (voiceMode = mono/legato) avant même que
+    // les boutons soient cliqués : on resynchronise toujours l'affichage.
+    const syncVoiceModeUi = () => {
         Object.entries(voiceModeButtons).forEach(([id, btn]) => {
-            btn.classList.toggle('active', id === mode);
+            if (btn) btn.classList.toggle('active', id === voiceMode);
         });
-        panicStopAll();
+        const sel = document.getElementById('sel-voice-retrig');
+        if (sel) sel.value = voiceRetrigger;
+    };
+    const setVoiceMode = mode => {
+        const changed = voiceMode !== mode;
+        voiceMode = mode;
+        syncVoiceModeUi();
+        if (changed) panicStopAll();
     };
     Object.entries(voiceModeButtons).forEach(([mode, btn]) => {
         btn.addEventListener('click', () => setVoiceMode(mode));
@@ -14922,6 +14929,7 @@ function bindEvents() {
     voiceRetrigSel.addEventListener('change', e => {
         voiceRetrigger = e.target.value;
     });
+    syncVoiceModeUi();
 
     // Wavetable loaders / sélecteurs (OSC A et OSC B séparés)
     ['a', 'b'].forEach(slot => {
@@ -15631,6 +15639,17 @@ function mitosisImportState(json) {
     if (Number.isFinite(data.currentBaseMidi)) currentBaseMidi = data.currentBaseMidi;
     if (['poly', 'mono', 'legato'].includes(data.voiceMode)) voiceMode = data.voiceMode;
     if (['always', 'legato'].includes(data.voiceRetrigger)) voiceRetrigger = data.voiceRetrigger;
+    {
+        // Met les boutons POLY / MONO / LEGATO et le RETRIG en phase avec
+        // l'état importé, même si aucun clic n'a encore eu lieu.
+        const map = { poly: 'btn-voice-poly', mono: 'btn-voice-mono', legato: 'btn-voice-legato' };
+        Object.entries(map).forEach(([mode, id]) => {
+            const btn = document.getElementById(id);
+            if (btn) btn.classList.toggle('active', mode === voiceMode);
+        });
+        const sel = document.getElementById('sel-voice-retrig');
+        if (sel) sel.value = voiceRetrigger;
+    }
     if (Number.isFinite(data.pitchBendRange)) pitchBendRange = data.pitchBendRange;
     if (['lin', 'exp'].includes(data.pitchBendCurve)) pitchBendCurve = data.pitchBendCurve;
     if (typeof data.ampSyncEnabled === 'boolean') ampSyncEnabled = data.ampSyncEnabled;
