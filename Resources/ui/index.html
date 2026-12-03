@@ -371,6 +371,15 @@
             0% { background: rgba(251, 191, 36, 0.28); }
             100% { background: transparent; }
         }
+        /* TIME / DIV / RATE : largeur fixe pour que le mini-knob ne se
+           déplace pas quand le libellé change (SYNC on/off). */
+        #amp-div-label,
+        #mod-div-label {
+            display: inline-block;
+            width: 2.8em;
+            flex: none;
+            text-align: center;
+        }
         /* L'arc de valeur est redessiné à chaque geste : aucune transition,
            sinon un drag rapide peut laisser l'arc en retard sur la valeur. */
         .knob-arc { transition: none; }
