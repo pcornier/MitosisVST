@@ -551,6 +551,15 @@
         };
     };
 
+    // Échantillons réels du bruit de la voix (télémétrie du moteur natif).
+    window.__mitosisNoiseSamples = function (v) {
+        const t = telemetry;
+        let nv = null;
+        if (v && t.voices) nv = t.voices.find(x => x.id === v.__nativeId) || null;
+        if (!nv && t.voices && t.voices.length) nv = t.voices[t.voices.length - 1];
+        return (nv && Array.isArray(nv.noise) && nv.noise.length > 1) ? nv.noise : null;
+    };
+
     window.updateLfoPlayhead = function (g, v, sources, dt) {
         const svg = document.getElementById('env-scope-lfo');
         const line = S.ensureEnvPlayhead(svg, 'lfo');

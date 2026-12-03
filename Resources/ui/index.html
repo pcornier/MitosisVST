@@ -11311,39 +11311,67 @@ function drawNoiseCurve(gOverride = null, live = null) {
 
     const left = 2, right = 98, top = 4, bottom = 37;
     const liveLevel = live && Number.isFinite(live.level) ? live.level : (g.noiseLevel ?? 0);
-    const liveFreq = live && Number.isFinite(live.freq) ? live.freq : (g.noiseFreq ?? 2000);
     const level = Math.max(0, Math.min(1, liveLevel));
     const decay = Math.max(0, Math.min(3.5, g.noiseDecay ?? 0.18));
-    const freq = Math.max(150, Math.min(9000, liveFreq));
-    const type = g.noiseType || 'white';
 
     // Durée visible proportionnelle au decay (référence 3.5 s).
     const span = decay <= 0 ? 1 : Math.max(0.12, Math.min(1, decay / 3.5));
     const endX = left + (right - left) * span;
-
-    // Texture : le bruit est plus ou moins lissé selon la couleur et N.FRQ.
-    const freqNorm = (Math.log(freq) - Math.log(150)) / (Math.log(9000) - Math.log(150));
-    let smooth = type === 'brown' ? 0.9 : type === 'pink' ? 0.55 : 0.05;
-    smooth = Math.min(0.94, smooth + (1 - freqNorm) * 0.25);
-
-    const count = 180;
     const height = bottom - top;
-    let seed = 48271;
-    let prev = 0;
-    let d = '';
-    for (let i = 0; i < count; i++) {
-        const p = i / (count - 1);
-        seed = (seed * 16807) % 2147483647;
-        const rnd = seed / 1073741823.5 - 1;
-        prev = smooth * prev + (1 - smooth) * rnd;
-        const env = decay <= 0 ? 1 : Math.exp(-4.2 * p);
-        const amp = level * env * (0.35 + 0.65 * Math.min(1, Math.abs(prev) * 2.2));
-        const x = left + (endX - left) * p;
-        const y = bottom - height * Math.max(0, Math.min(1, amp));
-        d += `${i ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}`;
+    const envA = (live && Number.isFinite(live.envA))
+        ? Math.max(0, Math.min(1, live.envA))
+        : 1;
+
+    // Échantillons réels envoyés par le moteur natif : on affiche le vrai
+    // signal de bruit (le même grain que ce qu'on entend), pas une texture
+    // synthétique à grosses ondulations.
+    let samples = (live && Array.isArray(live.samples) && live.samples.length > 1)
+        ? live.samples : null;
+    // Appel direct depuis un knob (sans objet live) : on récupère quand même
+    // les échantillons de la voix native en cours, s'il y en a une.
+    if (!samples && typeof window.__mitosisNoiseSamples === 'function') {
+        try {
+            const vi = (typeof visualVoiceInfo === 'function') ? visualVoiceInfo() : null;
+            samples = window.__mitosisNoiseSamples(vi ? vi.voice : null);
+        } catch (e) { samples = null; }
     }
-    d += `L${right} ${bottom}`;
-    path.setAttribute('d', d);
+    if (samples) {
+        let peak = 1.0e-4;
+        for (let k = 0; k < samples.length; ++k)
+            peak = Math.max(peak, Math.abs(Number(samples[k]) || 0));
+        const norm = 0.95 / peak;
+        const mid = (top + bottom) / 2;
+        const maxAmp = height * 0.46;
+        const count = Math.max (120, samples.length * 2);
+        let d = '';
+        let lastY = mid;
+        for (let i = 0; i < count; ++i) {
+            const p = i / (count - 1);
+            const idx = p * (samples.length - 1);
+            const i0 = Math.floor(idx);
+            const frac = idx - i0;
+            const a = Number(samples[i0]) || 0;
+            const b = Number(samples[Math.min(samples.length - 1, i0 + 1)]) || a;
+            const sig = (a + (b - a) * frac) * norm;
+            const env = decay <= 0 ? 1 : Math.exp(-4.2 * p);
+            const amp = level * env * (0.25 + 0.75 * envA);
+            const x = left + (endX - left) * p;
+            const y = mid - Math.max(-1, Math.min(1, sig)) * maxAmp * amp;
+            lastY = y;
+            d += `${i ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}`;
+        }
+        // Même avec une décroissance (N.DEC > 0), la courbe rejoint toujours
+        // le bord droit par une ligne droite.
+        if (endX < right - 0.01)
+            d += `L${right} ${lastY.toFixed(2)}`;
+        path.setAttribute('d', d);
+        return;
+    }
+
+    // Aucun son / aucun échantillon réel : ligne plate au zéro (milieu de la
+    // zone, puisque le tracé réel est bipolaire). Pas d'animation factice.
+    const mid = (top + bottom) / 2;
+    path.setAttribute('d', `M${left} ${mid} L${right} ${mid}`);
 }
 
 function drawSubWave() {
@@ -14489,10 +14517,13 @@ function updateOscWaveVisuals(g, v, sources, targeted) {
 function updateNoiseCurveVisual(g, v, sources, targeted) {
     const scope = document.getElementById('scope-subfx');
     if (!scope || scope.classList.contains('hidden')) return;
-    if (!targeted || (!targeted.has('noiseLevel') && !targeted.has('noiseFreq'))) return;
+    // Toujours redessiner quand le panneau NOISE est visible : la texture
+    // défile et suit l'enveloppe d'amplitude de la voix.
     const level = (g.noiseLevel ?? 0) + liveModAmount(g, v, 'noiseLevel', sources);
     const freq = (g.noiseFreq ?? 2000) + liveModAmount(g, v, 'noiseFreq', sources);
-    drawNoiseCurve(g, { level, freq });
+    const samples = (typeof window.__mitosisNoiseSamples === 'function')
+        ? window.__mitosisNoiseSamples(v) : null;
+    drawNoiseCurve(g, { level, freq, envA: v ? (sources.ENVA ?? 0) : null, samples });
 }
 
 function updateSynthVisuals(dt) {
