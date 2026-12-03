@@ -34,6 +34,29 @@ if(UNIX AND NOT APPLE)
     endif()
 endif()
 
+# -----------------------------------------------------------------------------
+# JUCE local patches (MinGW cross-build, WebView2, GCC 9 host toolchain).
+# Le submodule pointe sur JUCE 8.0.15 amont ; le projet a besoin de quelques
+# correctifs (juceaide hôte, MinGW, WebView2, Direct2D, HarfBuzz/GCC 9...).
+# Le patch est appliqué une seule fois, de façon idempotente, pour qu'un clone
+# frais du submodule compile sans manipulation manuelle.
+set(MITOSIS_JUCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/JUCE")
+set(MITOSIS_JUCE_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/juce-8.0.15-mitosis.patch")
+if(EXISTS "${MITOSIS_JUCE_PATCH}" AND EXISTS "${MITOSIS_JUCE_DIR}/.git")
+    execute_process(
+        COMMAND git -C "${MITOSIS_JUCE_DIR}" apply --reverse --check "${MITOSIS_JUCE_PATCH}"
+        RESULT_VARIABLE _mitosis_juce_patch_already OUTPUT_QUIET ERROR_QUIET)
+    if(NOT _mitosis_juce_patch_already EQUAL 0)
+        execute_process(
+            COMMAND git -C "${MITOSIS_JUCE_DIR}" apply "${MITOSIS_JUCE_PATCH}"
+            RESULT_VARIABLE _mitosis_juce_patch_result)
+        if(NOT _mitosis_juce_patch_result EQUAL 0)
+            message(FATAL_ERROR "Impossible d'appliquer le patch JUCE (cmake/patches/juce-8.0.15-mitosis.patch)")
+        endif()
+        message(STATUS "Applied JUCE 8.0.15 local patches")
+    endif()
+endif()
+
 add_subdirectory(JUCE)
 
 # -----------------------------------------------------------------------------
