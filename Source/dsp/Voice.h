@@ -62,7 +62,6 @@ private:
     };
 
     float oscSample (int type, double phase, double dt) const noexcept;
-    float customSample (const std::vector<float>& table, double phase) const noexcept;
     float wavetableSample (const Wavetable& wt, double phase, float posA, float posB) const noexcept;
     float subSample (SubType type, double phase, double dt) const noexcept;
     float noiseSample();
@@ -104,7 +103,6 @@ private:
     std::array<UnisonOsc, 5> uniB {};
     int unisB = 1;
     double subPhase = 0.0;
-    std::vector<float> customA, customB;
     std::shared_ptr<const Wavetable> tableA, tableB;
     // Wavetable position is smoothed so stepped modulation (random LFO,
     // automation, patch changes) cannot jump between frames and click.
@@ -150,11 +148,6 @@ private:
     double fmDecayPos = 0.0;
     float fmDecayTime = 0.1f;
 
-    // osc2 custom-attack level decay
-    float osc2LevelEnv = 1.0f;
-    double osc2DecayPos = 0.0;
-    float osc2DecayTime = 0.1f;
-    float osc2LevelTarget = 0.0001f;
 
     // filter coefficient update counters
     int coeffCounter = 0;

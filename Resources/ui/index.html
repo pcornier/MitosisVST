@@ -635,8 +635,7 @@
             outline: none !important;
             border: none;
         }
-        button,
-        label[for="sample-file-input"] {
+        button {
             border-radius: 0 !important;
             -webkit-tap-highlight-color: transparent;
         }
@@ -740,20 +739,6 @@
 
         <!-- AUDIO & STATUS -->
         <div class="flex items-center gap-2.5 ml-auto">
-            <label for="sample-file-input" class="cursor-pointer px-2.5 py-1 rounded bg-[#222733] hover:bg-[#2c3342] text-[11px] font-semibold text-cyan-300 flex items-center transition">
-                <span>CLONE SAMPLE</span>
-            </label>
-            <input id="sample-file-input" type="file" accept="audio/*" class="hidden">
-
-            <!-- Statut de clonage compact, dans la barre du haut -->
-            <div id="resynth-status" class="hidden flex items-center gap-2 min-w-0">
-                <span id="resynth-status-text" class="text-[10px] font-mono-tech text-cyan-300 truncate max-w-[260px]">Cloning...</span>
-                <div id="resynth-progress-wrap" class="w-16 h-1.5 shrink-0 bg-[#0b0d12] rounded-full overflow-hidden border border-[#2a303c]">
-                    <div id="resynth-progress-fill" class="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-150" style="width: 0%"></div>
-                </div>
-                <button id="btn-play-ref-sample" class="hidden shrink-0 px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-[10px] font-mono-tech" title="Play original sample">▶ REF</button>
-            </div>
-
             <div class="flex items-center gap-2" title="Master gain">
                 <span class="text-[10px] font-mono-tech text-gray-400">GAIN</span>
                 <div id="gain-knob"></div>
@@ -842,8 +827,6 @@
                         <option value="square">PULSE</option>
                         <option value="triangle">TRIANGLE</option>
                         <option value="sine">SINE</option>
-                        <option value="custom">HARM:BODY (32)</option>
-                        <option value="custom_attack">HARM:ATK (32)</option>
                         <option value="wavetable">WAVETABLE</option>
                         <option value="string">STRING (PLUCK)</option>
                         <option value="off">OFF</option>
@@ -871,8 +854,6 @@
                         <option value="sawtooth">SAW</option>
                         <option value="square">PULSE</option>
                         <option value="sine">SINE</option>
-                        <option value="custom_attack">HARM:ATK (32)</option>
-                        <option value="custom">HARM:BODY (32)</option>
                         <option value="wavetable">WAVETABLE</option>
                         <option value="off">OFF</option>
                     </select>
@@ -1407,11 +1388,6 @@ let vaultEditSlot = null;       // slot en cours d'édition dans le SYNTH ENGINE
 let vaultEditReturnIndex = 0;   // patch breeder à restaurer en sortant de l'édition
 let vaultToastTimer = null;
 
-window.__customHarmonics = null;       // 32 partials of sustain/body
-window.__customAttackHarmonics = null; // 32 partials of initial hammer/transient
-window.__attackTransientBuffer = null; // Captured 42ms percussive hammer/stick transient
-window.__sampleHoldSec = null;         // Exact duration of dropped sample
-window.__referenceAudioBuffer = null;
 window.__wavetable = null;             // table active { id, frames, frameSize, name }
 window.__wavetableLibrary = [];        // tables disponibles pour la génération auto
 
@@ -5757,7 +5733,7 @@ function createDefaultGenome(archetype = 'ALL', forcedVariant = null) {
    MAD LAB : archétype d'expérimentation. Tous les paramètres sont tirés au
    hasard sur leur course complète, en gardant le patch audible.
    ============================================================================ */
-const MADLAB_OSC_TYPES = ['sawtooth', 'square', 'triangle', 'sine', 'custom', 'custom_attack', 'wavetable', 'string'];
+const MADLAB_OSC_TYPES = ['sawtooth', 'square', 'triangle', 'sine', 'wavetable', 'string'];
 const MADLAB_FILTER_TYPES = ['lowpass', 'lowpass24', 'highpass', 'highpass24', 'bandpass',
     'bandpass24', 'notch', 'notch24', 'peaking', 'comb+', 'comb-'];
 const MADLAB_ENV_CURVES = ['lin', 'exp', 'log', 's'];
@@ -6177,26 +6153,8 @@ function applyArchetypeBias(g, archetype, strength = 0.30) {
 }
 
 /* ============================================================================
-   3. CUSTOM PERIODIC WAVE & POLYPHONIC VOICE ENGINE
+   3. POLYPHONIC VOICE ENGINE
    ============================================================================ */
-function createCustomWave(ctx, mode = 'custom') {
-    const harmonics = mode === 'custom_attack' ? window.__customAttackHarmonics : window.__customHarmonics;
-    const len = 33;
-    const real = new Float32Array(len);
-    const imag = new Float32Array(len);
-    if (harmonics && harmonics.length > 1) {
-        for (let i = 1; i < Math.min(len, harmonics.length); i++) {
-            const amp = Number.isFinite(harmonics[i]) ? harmonics[i] : 0;
-            real[i] = mode === 'custom_attack' ? amp * 0.65 : amp * 0.15;
-            imag[i] = amp;
-        }
-    } else {
-        imag[1] = 1.0;
-        imag[2] = 0.45;
-        imag[3] = 0.25;
-    }
-    return ctx.createPeriodicWave(real, imag, { disableNormalization: false });
-}
 
 /* WARP : repliement d'onde (wavefolding) partagé par l'audio et le visuel. */
 function wavefold(x, amount) {
@@ -8411,19 +8369,10 @@ function startPolyVoice(midi, g, autoReleaseSec = null, velocity = 1, startAt = 
 
         const osc = ctx.createOscillator();
         const oscType = t1 === 'wavetable' ? 'sawtooth' : t1;
-        if (oscType === 'custom' || oscType === 'custom_attack') {
-            osc.setPeriodicWave(createCustomWave(ctx, oscType));
-        } else {
-            osc.type = oscType;
-        }
+        osc.type = oscType;
         osc.frequency.setValueAtTime(baseFreq, now);
         tunables.push({ param: osc.frequency, baseFreq });
         osc.detune.setValueAtTime(offsetNorm * detuneSpread, now);
-
-        if (oscType === 'custom') {
-            osc.detune.setValueAtTime(offsetNorm * detuneSpread + 28, now);
-            osc.detune.exponentialRampToValueAtTime(Math.max(0.1, Math.abs(offsetNorm * detuneSpread)) * Math.sign(offsetNorm || 1), now + 0.018);
-        }
 
         osc.connect(osc1Mix);
         osc.start(now);
@@ -8454,11 +8403,7 @@ function startPolyVoice(midi, g, autoReleaseSec = null, velocity = 1, startAt = 
     if (!osc2) {
         osc2 = ctx.createOscillator();
         const osc2Type = t2 === 'wavetable' ? 'sawtooth' : t2;
-        if (osc2Type === 'custom' || osc2Type === 'custom_attack') {
-            osc2.setPeriodicWave(createCustomWave(ctx, osc2Type));
-        } else {
-            osc2.type = osc2Type;
-        }
+        osc2.type = osc2Type;
         osc2.frequency.setValueAtTime(osc2Freq, now);
         tunables.push({ param: osc2.frequency, baseFreq: osc2Freq });
         osc2PitchParams.push(osc2.detune);
@@ -8467,12 +8412,7 @@ function startPolyVoice(midi, g, autoReleaseSec = null, velocity = 1, startAt = 
 
     osc2Gain = ctx.createGain();
     const o2Lvl = g.osc2Level ?? 0.4;
-    if (t2 === 'custom_attack') {
-        osc2Gain.gain.setValueAtTime(o2Lvl, now);
-        osc2Gain.gain.exponentialRampToValueAtTime(0.0001, now + Math.max(0.035, modTiming.decay));
-    } else {
-        osc2Gain.gain.setValueAtTime(o2Lvl, now);
-    }
+    osc2Gain.gain.setValueAtTime(o2Lvl, now);
     osc2.connect(osc2Gain);
     const wantWarpB = t2 !== 'wavetable' && ((g.osc2Warp || 0) > 0.001 || matrixNeedsDest(g, 'osc2Warp'));
     warpB = wantWarpB ? createWarpChain(ctx, g.osc2Warp || 0) : null;
@@ -8524,7 +8464,7 @@ function startPolyVoice(midi, g, autoReleaseSec = null, velocity = 1, startAt = 
         noiseFilter = ctx.createBiquadFilter();
         noiseFilter.type = 'bandpass';
         noiseFilter.frequency.setValueAtTime(Math.max(120, Math.min(12000, g.noiseFreq || 2200)), now);
-        noiseFilter.Q.setValueAtTime(g.osc2Type === 'custom_attack' ? 1.8 : 0.9, now);
+        noiseFilter.Q.setValueAtTime(0.9, now);
 
         noiseGain = ctx.createGain();
         const nDec = Math.max(0, Math.min(3.5, g.noiseDecay ?? 0.18));
@@ -8542,21 +8482,6 @@ function startPolyVoice(midi, g, autoReleaseSec = null, velocity = 1, startAt = 
         noiseFilter.connect(noiseGain);
         noiseGain.connect(envNoise);
         noiseSrc.start(now);
-    }
-
-    // Percussive Hammer / Exciter Transient Layer
-    let transientSrc = null;
-    const hasPitchMod = matrixNeedsDest(g, 'pitch', 'osc1Octave', 'osc2Octave', 'osc2Semi');
-    if (window.__attackTransientBuffer && (g.osc2Type === 'custom_attack' || g.osc1Type === 'custom' || hasPitchMod)) {
-        transientSrc = ctx.createBufferSource();
-        transientSrc.buffer = window.__attackTransientBuffer;
-        transientSrc.playbackRate.value = Math.pow(2, (midi - currentBaseMidi) / 36);
-        const tGain = ctx.createGain();
-        tGain.gain.setValueAtTime(0.9 * vel, now);
-        tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
-        transientSrc.connect(tGain);
-        tGain.connect(voiceBusNode);
-        transientSrc.start(now);
     }
 
     // Routage des sources : chaque filtre reçoit uniquement les oscillateurs
@@ -8628,7 +8553,7 @@ function startPolyVoice(midi, g, autoReleaseSec = null, velocity = 1, startAt = 
     }
 
     const voiceObj = {
-        oscs, noiseSrc, transientSrc, voiceGain,
+        oscs, noiseSrc, voiceGain,
         envA, envB, envSub, envNoise, dryGain,
         filter, osc1Mix, osc2Gain, fmGain, subGain, noiseGain, noiseFilter,
         filter2: filterStageB.filters[0] || null,
@@ -8712,7 +8637,6 @@ function disposeVoice(v) {
         try { o.disconnect(); } catch (e) {}
     });
     if (v.noiseSrc) { try { v.noiseSrc.stop(); v.noiseSrc.disconnect(); } catch (e) {} }
-    if (v.transientSrc) { try { v.transientSrc.stop(); v.transientSrc.disconnect(); } catch (e) {} }
     (v.modHeads || []).forEach(entry => { try { entry.src.disconnect(entry.head); } catch (e) {} });
     (v.modGains || []).forEach(n => { try { n.disconnect(); } catch (e) {} });
     (v.modSources || []).forEach(cs => { try { cs.stop(); cs.disconnect(); } catch (e) {} });
@@ -8752,7 +8676,6 @@ function forceStopReleasingVoice(v) {
     });
     v.oscs.forEach(o => { try { if (typeof o.stop === 'function') o.stop(now + 0.05); } catch (e) {} });
     if (v.noiseSrc) { try { v.noiseSrc.stop(now + 0.05); } catch (e) {} }
-    if (v.transientSrc) { try { v.transientSrc.stop(now + 0.05); } catch (e) {} }
     v.__releaseTimer = setTimeout(() => disposeVoice(v), 70);
 }
 
@@ -8804,7 +8727,6 @@ function stopPolyVoice(midi, immediate = false) {
         try { if (typeof o.stop === 'function') o.stop(stopAt); } catch (e) {}
     });
     if (v.noiseSrc) { try { v.noiseSrc.stop(stopAt); } catch (e) {} }
-    if (v.transientSrc) { try { v.transientSrc.stop(stopAt); } catch (e) {} }
 
     // La voix reste suivie pendant tout le release : elle compte dans le budget
     // global et peut être coupée si trop de queues s'accumulent.
@@ -9777,506 +9699,11 @@ function midiDisable() {
 }
 
 /* ============================================================================
-   4. ACOUSTIC FEATURE EXTRACTOR & YIN PITCH DETECTOR (WITH SUB-OCTAVE LOCK)
-   ============================================================================ */
-function extractAudioFeatures(rawSamples, sr) {
-    let peakGlobal = 0;
-    for (let i = 0; i < rawSamples.length; i++) {
-        const a = Math.abs(rawSamples[i]);
-        if (a > peakGlobal) peakGlobal = a;
-    }
-    if (peakGlobal < 1e-6) peakGlobal = 1;
-
-    let onset = 0;
-    for (let i = 0; i < rawSamples.length; i++) {
-        if (Math.abs(rawSamples[i]) > peakGlobal * 0.04) { onset = i; break; }
-    }
-    const len = Math.max(256, rawSamples.length - onset);
-    const samples = new Float32Array(len);
-    for (let i = 0; i < len; i++) samples[i] = rawSamples[onset + i] / peakGlobal;
-
-    const durationSec = len / sr;
-
-    const numSlices = 40;
-    const sliceLen = Math.max(1, Math.floor(len / numSlices));
-    const envCurve = new Float32Array(numSlices);
-    let maxEnv = 1e-6;
-    for (let s = 0; s < numSlices; s++) {
-        let sumSq = 0;
-        const start = s * sliceLen;
-        const end = Math.min(len, start + sliceLen);
-        for (let i = start; i < end; i++) sumSq += samples[i] * samples[i];
-        envCurve[s] = Math.sqrt(sumSq / Math.max(1, end - start));
-        if (envCurve[s] > maxEnv) maxEnv = envCurve[s];
-    }
-    for (let s = 0; s < numSlices; s++) envCurve[s] /= maxEnv;
-
-    let peakSlice = 0;
-    for (let s = 0; s < numSlices; s++) {
-        if (envCurve[s] >= 0.92) { peakSlice = s; break; }
-    }
-    const attackSec = Math.max(0.002, (peakSlice * sliceLen) / sr);
-
-    let decaySlice = numSlices - 1;
-    for (let s = peakSlice; s < numSlices; s++) {
-        if (envCurve[s] <= 0.36) { decaySlice = s; break; }
-    }
-    const decaySec = Math.max(0.04, ((decaySlice - peakSlice + 1) * sliceLen) / sr);
-    const sustainLevel = (envCurve[Math.floor(numSlices * 0.65)] + envCurve[Math.floor(numSlices * 0.78)]) * 0.5;
-    const peakDropRatio = 1.0 / Math.max(0.08, envCurve[Math.min(numSlices - 1, peakSlice + 4)]);
-
-    const winSize = Math.min(4096, len - Math.floor(len * 0.05));
-    const startPitch = Math.min(Math.max(0, len - winSize), Math.floor(sr * 0.02));
-    const minTau = Math.max(8, Math.floor(sr / 1100));
-    const maxTau = Math.min(Math.floor(winSize / 2), Math.floor(sr / 42));
-    const diff = new Float32Array(maxTau + 1);
-    const cmnd = new Float32Array(maxTau + 1);
-    cmnd[0] = 1;
-    let runningSum = 0;
-    for (let tau = 1; tau <= maxTau; tau++) {
-        let sum = 0;
-        for (let j = 0; j < maxTau; j++) {
-            const d = samples[startPitch + j] - samples[startPitch + j + tau];
-            sum += d * d;
-        }
-        diff[tau] = sum;
-        runningSum += sum;
-        cmnd[tau] = runningSum > 0 ? (diff[tau] * tau) / runningSum : 1;
-    }
-
-    let bestTau = minTau;
-    let minVal = 1.0;
-    for (let tau = minTau; tau <= maxTau; tau++) {
-        if (cmnd[tau] < 0.18) {
-            while (tau + 1 <= maxTau && cmnd[tau + 1] < cmnd[tau]) tau++;
-            bestTau = tau;
-            minVal = cmnd[tau];
-            break;
-        }
-        if (cmnd[tau] < minVal) { minVal = cmnd[tau]; bestTau = tau; }
-    }
-    if (bestTau * 2 <= maxTau && cmnd[bestTau * 2] < 0.28) {
-        bestTau = bestTau * 2;
-        minVal = cmnd[bestTau];
-    }
-
-    const detectedFreq = Math.max(45, Math.min(1100, sr / bestTau));
-    const detectedMidi = Math.max(24, Math.min(84, Math.round(69 + 12 * Math.log2(detectedFreq / 440))));
-    const harmonicity = Math.max(0, Math.min(1, 1 - minVal));
-
-    const extractHarmonicSpectrum = (offsetSample, frameLen) => {
-        const amps = new Float32Array(33);
-        const N = Math.min(frameLen, len - offsetSample);
-        if (N < 64) { amps[1] = 1; return amps; }
-        let maxA = 1e-6;
-        for (let h = 1; h <= 32; h++) {
-            const freq = detectedFreq * h;
-            if (freq >= sr * 0.46) break;
-            const w = (2 * Math.PI * freq) / sr;
-            let re = 0, im = 0;
-            for (let n = 0; n < N; n++) {
-                const win = 0.5 - 0.5 * Math.cos((2 * Math.PI * n) / (N - 1));
-                const v = samples[offsetSample + n] * win;
-                re += v * Math.cos(w * n);
-                im += v * Math.sin(w * n);
-            }
-            amps[h] = Math.hypot(re, im);
-            if (amps[h] > maxA) maxA = amps[h];
-        }
-        for (let h = 1; h <= 32; h++) amps[h] /= maxA;
-        return amps;
-    };
-
-    const attackHarmonics = extractHarmonicSpectrum(0, Math.min(len, Math.floor(sr * 0.045)));
-    const bodyStart = Math.min(Math.max(0, len - Math.floor(sr * 0.12)), Math.floor(sr * 0.08));
-    const bodyHarmonics = extractHarmonicSpectrum(bodyStart, Math.min(len - bodyStart, Math.floor(sr * 0.18)));
-
-    let weightedFreq = 0, totalEnergy = 1e-6, subEnergy = 0, highEnergy = 0;
-    const bands = new Float32Array(20);
-    for (let h = 1; h <= 32; h++) {
-        const f = detectedFreq * h;
-        const e = (attackHarmonics[h] * 0.4 + bodyHarmonics[h] * 0.6);
-        weightedFreq += f * e;
-        totalEnergy += e;
-        if (f < 160) subEnergy += e;
-        if (f > 2200) highEnergy += e;
-        const bIdx = Math.min(19, Math.floor((h - 1) / 1.6));
-        bands[bIdx] = Math.max(bands[bIdx], e);
-    }
-    const centroidHz = Math.max(120, Math.min(9000, weightedFreq / totalEnergy));
-    const subRatio = subEnergy / totalEnergy;
-    const highRatio = highEnergy / totalEnergy;
-
-    return {
-        durationSec, attackSec, decaySec, sustainLevel, peakDropRatio,
-        detectedFreq, detectedMidi, harmonicity, centroidHz, subRatio, highRatio,
-        bands, envCurve, attackHarmonics, bodyHarmonics
-    };
-}
-
-function computePerceptualDistance(a, b) {
-    let specErr = 0;
-    for (let i = 0; i < 20; i++) {
-        const d = a.bands[i] - b.bands[i];
-        specErr += d * d;
-    }
-    specErr /= 20;
-
-    let envErr = 0;
-    for (let i = 0; i < 40; i += 2) {
-        const d = a.envCurve[i] - b.envCurve[i];
-        envErr += d * d;
-    }
-    envErr /= 20;
-
-    const centErr = Math.pow(Math.log2((a.centroidHz + 50) / (b.centroidHz + 50)), 2) * 0.25;
-    const atkErr = Math.pow(Math.min(1, Math.abs(a.attackSec - b.attackSec) * 4), 2);
-    return specErr * 0.45 + envErr * 0.3 + centErr * 0.15 + atkErr * 0.1;
-}
-
-/* ============================================================================
-   5. OFFLINE RENDERER FOR GENOPATCH EVOLUTION
-   ============================================================================ */
-async function renderCandidateOffline(g, midi, durationSec = 0.8) {
-    ensureModMatrix(g);
-    ensureFilters(g);
-    const sr = 22050;
-    const totalSamples = Math.max(2048, Math.floor(sr * durationSec));
-    const offCtx = new OfflineAudioContext(1, totalSamples, sr);
-    const baseFreq = midiToFreq(midi + (g.osc1Octave || 0) * 12);
-
-    const filter = offCtx.createBiquadFilter();
-    const previewType = String(g.filterType || 'lowpass');
-    const filterBypass = previewType === 'off';
-    // Aperçu offline : les peignes sont approchés par un bandpass, faute de
-    // DelayNode dans le rendu analytique simplifié.
-    if (!filterBypass) {
-        filter.type = previewType.startsWith('comb') ? 'bandpass' : previewType.replace('24', '');
-        const baseCut = Math.max(20, Math.min(10500, g.filterCutoff || 2400));
-        filter.frequency.setValueAtTime(baseCut, 0);
-        filter.Q.setValueAtTime(Math.max(0.4, Math.min(14, g.filterRes || 1.2)), 0);
-        if (filter.type === 'peaking') {
-            filter.gain.setValueAtTime(Math.max(6, Math.min(24, (g.filterRes || 1) * 3)), 0);
-        }
-
-        if (g.modSrc === 'ENV2' && g.modDst === 'filterCutoff' && Math.abs(g.modAmt || 0) > 0.01) {
-            const peakCut = Math.max(20, Math.min(10800, baseCut + g.modAmt * 7500));
-            const mAtk = Math.max(0.001, g.modAttack || 0.002);
-            const mDec = Math.max(0.015, g.modDecay || 0.14);
-            filter.frequency.linearRampToValueAtTime(peakCut, mAtk);
-            filter.frequency.exponentialRampToValueAtTime(Math.max(20, baseCut), mAtk + mDec);
-        }
-    }
-
-    const srcA = filterSourceMask(g, 'a');
-    const vca = offCtx.createGain();
-    const connectSource = (node, bit) => {
-        if (filterBypass || !(srcA & bit)) node.connect(vca);
-        else node.connect(filter);
-    };
-    const atk = Math.max(0.001, g.ampAttack || 0.005);
-    const dec = Math.max(0.03, g.ampDecay || 0.4);
-    const sus = Math.max(0.0001, Math.min(1, g.ampSustain ?? 0.4));
-    vca.gain.setValueAtTime(0.0001, 0);
-    vca.gain.linearRampToValueAtTime(0.85, atk);
-    vca.gain.exponentialRampToValueAtTime(Math.max(0.0002, sus * 0.85), atk + dec);
-
-    const osc1 = offCtx.createOscillator();
-    const t1raw = g.osc1Type || 'sawtooth';
-    const osc1Off = t1raw === 'off';
-    const t1 = osc1Off ? 'sine' : t1raw;
-    const osc1Type = t1 === 'wavetable' ? 'sawtooth' : t1;
-    if (osc1Type === 'custom' || osc1Type === 'custom_attack') osc1.setPeriodicWave(createCustomWave(offCtx, osc1Type));
-    else osc1.type = osc1Type;
-    osc1.frequency.setValueAtTime(baseFreq, 0);
-    if (g.modSrc === 'ENV2' && g.modDst === 'pitch' && Math.abs(g.modAmt || 0) > 0.01) {
-        osc1.frequency.setValueAtTime(Math.max(1, baseFreq * (1 + g.modAmt * 1.4)), 0);
-        osc1.frequency.exponentialRampToValueAtTime(baseFreq, Math.max(0.012, g.modDecay || 0.04));
-    }
-    const g1 = offCtx.createGain();
-    g1.gain.value = osc1Off ? 0 : (g.osc1Level ?? 0.75);
-    osc1.connect(g1);
-    const g1Shaper = (t1 === 'wavetable' || osc1Off) ? null : createWarpShaper(offCtx, g.osc1Warp || 0);
-    if (g1Shaper) { g1.connect(g1Shaper); connectSource(g1Shaper, FILTER_SRC_BITS.a); }
-    else connectSource(g1, FILTER_SRC_BITS.a);
-    osc1.start(0);
-
-    const osc2 = offCtx.createOscillator();
-    const t2raw = g.osc2Type || 'triangle';
-    const osc2Off = t2raw === 'off';
-    const t2 = osc2Off ? 'sine' : t2raw;
-    const osc2Type = t2 === 'wavetable' ? 'sawtooth' : t2;
-    if (osc2Type === 'custom' || osc2Type === 'custom_attack') osc2.setPeriodicWave(createCustomWave(offCtx, osc2Type));
-    else osc2.type = osc2Type;
-    osc2.frequency.setValueAtTime(midiToFreq(midi + (g.osc2Octave || 0) * 12 + (g.osc2Semi || 0)), 0);
-    const g2 = offCtx.createGain();
-    const o2Lvl = osc2Off ? 0 : (g.osc2Level ?? 0.4);
-    if (t2 === 'custom_attack') {
-        g2.gain.setValueAtTime(o2Lvl, 0);
-        g2.gain.exponentialRampToValueAtTime(0.0001, Math.max(0.035, g.modDecay || 0.085));
-    } else {
-        g2.gain.setValueAtTime(o2Lvl, 0);
-    }
-    osc2.connect(g2);
-    const g2Shaper = (t2 === 'wavetable' || osc2Off) ? null : createWarpShaper(offCtx, g.osc2Warp || 0);
-    if (g2Shaper) { g2.connect(g2Shaper); connectSource(g2Shaper, FILTER_SRC_BITS.b); }
-    else connectSource(g2, FILTER_SRC_BITS.b);
-    osc2.start(0);
-
-    if ((g.noiseLevel || 0) > 0.01) {
-        const nBuf = offCtx.createBuffer(1, totalSamples, sr);
-        const nData = nBuf.getChannelData(0);
-        let seed = 1337;
-        for (let i = 0; i < totalSamples; i++) {
-            seed = (seed * 16807) % 2147483647;
-            nData[i] = (seed / 1073741823.5) - 1;
-        }
-        const nSrc = offCtx.createBufferSource();
-        nSrc.buffer = nBuf;
-        const nFlt = offCtx.createBiquadFilter();
-        nFlt.type = 'bandpass';
-        nFlt.frequency.setValueAtTime(Math.max(120, Math.min(10000, g.noiseFreq || 2200)), 0);
-        const nGain = offCtx.createGain();
-        nGain.gain.setValueAtTime(g.noiseLevel * 0.9, 0);
-        nGain.gain.exponentialRampToValueAtTime(0.0001, Math.max(0.015, Math.min(3.5, g.noiseDecay || 0.18)));
-        nSrc.connect(nFlt);
-        nFlt.connect(nGain);
-        connectSource(nGain, FILTER_SRC_BITS.noise);
-        nSrc.start(0);
-    }
-
-    if ((g.subLevel || 0) > 0.01) {
-        const sub = offCtx.createOscillator();
-        sub.type = g.subType || 'sine';
-        sub.frequency.setValueAtTime(baseFreq * Math.pow(2, g.subOctave ?? -1), 0);
-        const subGain = offCtx.createGain();
-        subGain.gain.value = (g.subLevel || 0) * 0.7;
-        sub.connect(subGain);
-        connectSource(subGain, FILTER_SRC_BITS.sub);
-        sub.start(0);
-    }
-
-    if (!filterBypass) filter.connect(vca);
-    vca.connect(offCtx.destination);
-    const renderedBuf = await offCtx.startRendering();
-    return renderedBuf.getChannelData(0);
-}
-
-/* ============================================================================
-   6. SAMPLE CLONING & GENOPATCH SPECTRAL EVOLUTION PIPELINE
-   ============================================================================ */
-async function processDroppedAudioFile(file) {
-    const statusBar = document.getElementById('resynth-status');
-    const statusText = document.getElementById('resynth-status-text');
-    const progressWrap = document.getElementById('resynth-progress-wrap');
-    const progressFill = document.getElementById('resynth-progress-fill');
-    const playRefBtn = document.getElementById('btn-play-ref-sample');
-
-    statusBar.classList.remove('hidden');
-    progressWrap.classList.remove('hidden');
-    playRefBtn.classList.add('hidden');
-    progressFill.style.width = '8%';
-    statusText.textContent = `CLONING "${file.name}"...`;
-
-    try {
-        const ctx = ensureAudio();
-        const arrayBuf = await file.arrayBuffer();
-        const rawAudioBuf = await ctx.decodeAudioData(arrayBuf);
-
-        const len = rawAudioBuf.length;
-        const mono = new Float32Array(len);
-        for (let ch = 0; ch < rawAudioBuf.numberOfChannels; ch++) {
-            const d = rawAudioBuf.getChannelData(ch);
-            for (let i = 0; i < len; i++) mono[i] += d[i] / rawAudioBuf.numberOfChannels;
-        }
-        let peak = 1e-6;
-        for (let i = 0; i < len; i++) {
-            const a = Math.abs(mono[i]);
-            if (a > peak) peak = a;
-        }
-        const normScale = 0.85 / peak;
-        const normBuf = ctx.createBuffer(1, len, rawAudioBuf.sampleRate);
-        const normData = normBuf.getChannelData(0);
-        for (let i = 0; i < len; i++) normData[i] = mono[i] * normScale;
-
-        window.__referenceAudioBuffer = normBuf;
-        playRefBtn.classList.remove('hidden');
-
-        progressFill.style.width = '30%';
-        statusText.textContent = 'EXTRACTING SPECTRA...';
-
-        const targetFeat = extractAudioFeatures(mono, normBuf.sampleRate);
-        window.__customHarmonics = targetFeat.bodyHarmonics;
-        window.__customAttackHarmonics = targetFeat.attackHarmonics;
-        window.__sampleHoldSec = Math.max(0.25, Math.min(4.5, targetFeat.durationSec * 0.85));
-
-        let onsetIdx = 0;
-        for (let i = 0; i < mono.length; i++) {
-            if (Math.abs(mono[i]) > 0.04) { onsetIdx = Math.max(0, i - 16); break; }
-        }
-        const transLen = Math.min(mono.length - onsetIdx, Math.floor(normBuf.sampleRate * 0.042));
-        if (transLen > 64) {
-            const tBuf = ctx.createBuffer(1, transLen, normBuf.sampleRate);
-            const tData = tBuf.getChannelData(0);
-            for (let i = 0; i < transLen; i++) {
-                const env = Math.pow(1 - i / transLen, 2.2);
-                tData[i] = mono[onsetIdx + i] * env;
-            }
-            window.__attackTransientBuffer = tBuf;
-        } else {
-            window.__attackTransientBuffer = null;
-        }
-
-        const isPercussiveDrum = (
-            targetFeat.attackSec < 0.035 &&
-            targetFeat.sustainLevel < 0.22 &&
-            (targetFeat.highRatio > 0.28 || targetFeat.harmonicity < 0.62)
-        );
-
-        let tailSlice = 39;
-        for (let s = 39; s >= 1; s--) {
-            if (targetFeat.envCurve[s] > 0.06) { tailSlice = s; break; }
-        }
-        const effectiveTailSec = Math.max(targetFeat.decaySec * 1.4, ((tailSlice + 1) / 40) * targetFeat.durationSec);
-
-        const analytical = createDefaultGenome(isPercussiveDrum ? 'DRUM' : 'KEYS');
-        analytical.name = file.name.replace(/\.[^/.]+$/, '').slice(0, 14).toUpperCase();
-        analytical.phaserMix = 0;
-        analytical.phaserFeedback = 0;
-        analytical.ampAttack = Math.max(0.002, Math.min(1.2, targetFeat.attackSec));
-        analytical.ampDecay = isPercussiveDrum
-            ? Math.max(0.18, Math.min(3.5, effectiveTailSec * 1.15))
-            : Math.max(0.05, Math.min(4.2, targetFeat.decaySec));
-        analytical.ampSustain = isPercussiveDrum
-            ? Math.max(0.08, Math.min(0.45, targetFeat.sustainLevel * 1.4))
-            : Math.max(0, Math.min(0.95, targetFeat.sustainLevel));
-        analytical.ampRelease = isPercussiveDrum
-            ? Math.max(0.25, Math.min(3.2, effectiveTailSec * 0.85))
-            : Math.max(0.18, Math.min(3.8, targetFeat.decaySec * 0.95));
-        analytical.filterType = isPercussiveDrum ? 'bandpass' : 'lowpass';
-        analytical.filterCutoff = Math.max(180, Math.min(12000, targetFeat.centroidHz * (isPercussiveDrum ? 1.4 : 2.1)));
-        analytical.filterRes = isPercussiveDrum ? 1.1 : 1.55;
-
-        if (isPercussiveDrum) {
-            analytical.osc1Type = 'sine';
-            analytical.osc1Unison = 1;
-            analytical.osc1Level = 0.34;
-            analytical.osc2Type = 'triangle';
-            analytical.osc2Level = 0.08;
-            analytical.subLevel = 0.12;
-            analytical.noiseLevel = Math.min(1.0, 0.78 + targetFeat.highRatio * 0.55);
-            analytical.noiseDecay = Math.max(0.14, Math.min(3.2, effectiveTailSec * 1.1));
-            analytical.noiseFreq = Math.max(800, Math.min(8500, targetFeat.centroidHz * 1.5));
-            analytical.modDst = 'PITCH_ENV';
-            analytical.modAmt = 0.85;
-            analytical.modDecay = 0.048;
-        } else {
-            analytical.osc1Type = 'custom';
-            analytical.osc1Unison = 3;
-            analytical.osc1Detune = 2.8;
-            analytical.osc1Level = 0.82;
-            analytical.osc1Warp = 0.08;
-
-            analytical.osc2Type = 'custom_attack';
-            analytical.osc2Octave = 0;
-            analytical.osc2Semi = 0;
-            analytical.osc2Level = 0.95;
-            analytical.osc2Warp = 0.02;
-
-            analytical.subLevel = Math.min(0.35, targetFeat.subRatio * 1.1);
-            analytical.fmAmount = 0.24;
-            analytical.noiseLevel = 0.48;
-            analytical.noiseDecay = 0.016;
-            analytical.noiseFreq = Math.max(260, Math.min(680, targetFeat.centroidHz * 0.55));
-
-            analytical.modDst = 'CUTOFF';
-            analytical.modAmt = 0.92;
-            analytical.modDecay = Math.max(0.045, Math.min(0.13, targetFeat.decaySec * 0.11));
-            analytical.ampDecay = Math.max(0.08, Math.min(0.22, targetFeat.decaySec * 0.16));
-            analytical.ampSustain = Math.max(0.28, Math.min(0.62, targetFeat.sustainLevel));
-        }
-
-        // Genopatch: 5 generations of evolutionary refinement against target spectrogram
-        let candidates = [analytical];
-        const evalDuration = Math.max(0.45, Math.min(2.2, targetFeat.durationSec));
-        const evoKeys = ['filterCutoff', 'modAmt', 'modDecay', 'ampDecay', 'ampSustain', 'osc2Level', 'noiseLevel', 'noiseDecay', 'osc1Warp'];
-        let bestGenome = analytical;
-        let bestLoss = Infinity;
-
-        for (let gen = 0; gen < 5; gen++) {
-            progressFill.style.width = `${30 + gen * 14}%`;
-            statusText.textContent = `CLONING... GEN ${gen + 1}/5`;
-            await new Promise(r => setTimeout(r, 10));
-
-            while (candidates.length < 10) {
-                const clone = JSON.parse(JSON.stringify(bestGenome));
-                const spread = 0.22 * Math.pow(0.62, gen);
-                for (const k of evoKeys) {
-                    const spec = GENOME_SCHEMA[k];
-                    if (!spec) continue;
-                    const delta = (Math.random() * 2 - 1) * (spec.max - spec.min) * spread;
-                    clone[k] = Math.max(spec.min, Math.min(spec.max, clone[k] + delta));
-                }
-                candidates.push(clone);
-            }
-
-            const scored = [];
-            for (const cand of candidates) {
-                const rendered = await renderCandidateOffline(cand, targetFeat.detectedMidi, evalDuration);
-                const candFeat = extractAudioFeatures(rendered, 22050);
-                const loss = computePerceptualDistance(targetFeat, candFeat);
-                scored.push({ genome: cand, loss });
-            }
-            scored.sort((a, b) => a.loss - b.loss);
-            if (scored[0].loss < bestLoss) {
-                bestLoss = scored[0].loss;
-                bestGenome = scored[0].genome;
-            }
-            candidates = [scored[0].genome, scored[1].genome];
-        }
-
-        const matchPct = Math.max(12, Math.min(99, Math.round((1 - Math.sqrt(bestLoss) * 1.15) * 100)));
-        bestGenome.fitness = matchPct;
-        bestGenome.name = `${analytical.name} ${matchPct}%`;
-
-        population[0] = bestGenome;
-        for (let i = 1; i < 16; i++) {
-            const child = mutateGenome(bestGenome, 0.05 + (i / 16) * 0.14);
-            child.osc1Type = bestGenome.osc1Type;
-            child.osc2Type = bestGenome.osc2Type;
-            child.phaserMix = 0;
-            child.phaserFeedback = 0;
-            child.name = `VAR #${String(i + 1).padStart(2, '0')}`;
-            child.fitness = null;
-            population[i] = child;
-        }
-
-        currentBaseMidi = targetFeat.detectedMidi;
-        updateOctaveDisplay();
-        selectedIndices = new Set([0]);
-        document.getElementById('selected-count').textContent = selectedIndices.size;
-        exitVaultEditMode();
-        activeEditorIndex = 0;
-        renderGrid();
-
-        progressFill.style.width = '100%';
-        progressWrap.classList.add('hidden');
-        statusText.textContent = `CLONE READY: ${matchPct}% • MIDI ${targetFeat.detectedMidi} (${targetFeat.detectedFreq.toFixed(1)} Hz)`;
-
-        playPad(0);
-    } catch (err) {
-        console.error(err);
-        progressWrap.classList.add('hidden');
-        statusText.textContent = `CLONE ERROR: ${err && err.message ? err.message : err}`;
-    }
-}
-
-/* ============================================================================
    7. UI RENDERING (GRID, KNOBS, KEYBOARD, SCOPE)
    ============================================================================ */
 function generateGenomeVisualSVG(g, idx) {
     // 16-gene chromatic DNA matrix (8x2 colored squares encoding the genome)
-    const waveHueMap = { sawtooth: 192, square: 342, triangle: 42, sine: 158, custom: 268, custom_attack: 25, wavetable: 285 };
+    const waveHueMap = { sawtooth: 192, square: 342, triangle: 42, sine: 158, wavetable: 285 };
     const baseHue = waveHueMap[g.osc1Type] ?? 195;
     const geneKeys = [
         'osc1Level', 'osc1Warp', 'osc1Unison', 'osc1Detune',
@@ -10347,25 +9774,6 @@ function oscWaveformSamples(g, slot, count = 220, cycles = 2, live = null) {
             }
         } else {
             for (let i = 0; i < count; i++) samples[i] = 2 * phaseAt(i) - 1;
-        }
-    } else if (type === 'custom' || type === 'custom_attack') {
-        const attack = type === 'custom_attack';
-        const harmonics = attack ? window.__customAttackHarmonics : window.__customHarmonics;
-        const realScale = attack ? 0.65 : 0.15;
-        const hasHarmonics = harmonics && harmonics.length > 1;
-        for (let i = 0; i < count; i++) {
-            const p = phaseAt(i);
-            let s = 0;
-            if (hasHarmonics) {
-                const maxH = Math.min(32, harmonics.length - 1);
-                for (let h = 1; h <= maxH; h++) {
-                    const amp = Number.isFinite(harmonics[h]) ? harmonics[h] : 0;
-                    s += amp * realScale * Math.cos(TWO_PI * h * p) + amp * Math.sin(TWO_PI * h * p);
-                }
-            } else {
-                s = Math.sin(TWO_PI * p) + 0.45 * Math.sin(TWO_PI * 2 * p) + 0.25 * Math.sin(TWO_PI * 3 * p);
-            }
-            samples[i] = s;
         }
     } else {
         for (let i = 0; i < count; i++) {
@@ -11632,7 +11040,7 @@ function classifyGenome(g) {
 
     const unison = Number(g.osc1Unison ?? 1);
     if (slow || (wet && attack > 0.12)) {
-        if (noise > 0.18 || osc === 'custom_attack') return 'TEXTURE';
+        if (noise > 0.18) return 'TEXTURE';
         return 'PAD';
     }
     if (noise > 0.18 && attack > 0.12) return 'WIND';
@@ -11719,7 +11127,7 @@ function playPad(idx) {
     const rootMidi = currentBaseMidi;
     const ampTiming = getAmpTiming(g);
     const drawn = ampDrawActive('ampA') && Array.isArray(g.ampShapeA);
-    const holdSec = window.__sampleHoldSec || (drawn
+    const holdSec = (drawn
         ? shapeDurationFor(g, 'ampA')
         : Math.min(1.4, Math.max(0.35, ampTiming.attack + ampTiming.decay * 0.6)));
     let previewMs = Math.min(drawn ? 2600 : 1200, holdSec * 1000);
@@ -14777,17 +14185,6 @@ function bindEvents() {
     document.getElementById('btn-generate-pool').addEventListener('click', () => {
         syncParentEdit();
         panicStopAll();
-        window.__customHarmonics = null;
-        window.__customAttackHarmonics = null;
-        window.__attackTransientBuffer = null;
-        window.__sampleHoldSec = null;
-        window.__referenceAudioBuffer = null;
-
-        const statusBar = document.getElementById('resynth-status');
-        const playRefBtn = document.getElementById('btn-play-ref-sample');
-        if (statusBar) statusBar.classList.add('hidden');
-        if (playRefBtn) playRefBtn.classList.add('hidden');
-
         const arch = document.getElementById('archetype-select').value;
         // Pour les familles à variants (PAD, BASS/SUB, percussions, FX), on
         // garantit au moins un exemplaire de chaque architecture : sans cela,
@@ -15016,21 +14413,6 @@ function bindEvents() {
             updateWavetableLabel();
             drawOscWave(slot);
         });
-    });
-
-    // File Input (le drag & drop de samples est désactivé)
-    document.getElementById('sample-file-input').addEventListener('change', (e) => {
-        const file = e.target.files?.[0];
-        if (file) processDroppedAudioFile(file);
-    });
-
-    document.getElementById('btn-play-ref-sample').addEventListener('click', () => {
-        if (!window.__referenceAudioBuffer) return;
-        const ctx = ensureAudio();
-        const src = ctx.createBufferSource();
-        src.buffer = window.__referenceAudioBuffer;
-        src.connect(masterGainNode);
-        src.start();
     });
 
     // Octave & Computer Keyboard
@@ -15420,9 +14802,6 @@ function mitosisOscSpec(g, slot) {
     const type = (isB ? g.osc2Type : g.osc1Type) || (isB ? 'triangle' : 'sawtooth');
     const wtId = resolveWavetableId(g, slot);
     const wt = getWavetableLibrary().find(w => w.id === wtId) || null;
-    const harmonics = type === 'custom_attack'
-        ? (window.__customAttackHarmonics || null)
-        : (type === 'custom' ? (window.__customHarmonics || null) : null);
     return {
         type,
         octave: isB ? (g.osc2Octave || 0) : (g.osc1Octave || 0),
@@ -15434,8 +14813,7 @@ function mitosisOscSpec(g, slot) {
         warp: isB ? (g.osc2Warp || 0) : (g.osc1Warp || 0),
         wtPos: isB ? (g.osc2WtPos ?? 0.5) : (g.osc1WtPos ?? 0.5),
         level: isB ? (g.osc2Level ?? 0.4) : (g.osc1Level ?? 0.75),
-        wt: wt ? wt.name : null,
-        harmonics: Array.isArray(harmonics) ? Array.from(harmonics) : null
+        wt: wt ? wt.name : null
     };
 }
 
@@ -15515,10 +14893,7 @@ function mitosisVoiceSpec(g, midi, velocity, startAt, voiceKey) {
         ringAmount: g.ringAmount || 0,
         stringDamping: g.stringDamping ?? 0.55,
         stringFeedback: g.stringFeedback ?? 0.996,
-        stringPick: g.stringPick ?? 0.35,
-        customAttack: g.osc2Type === 'custom_attack',
-        transient: !!window.__attackTransientBuffer,
-        transientRate: Math.pow(2, (midi - currentBaseMidi) / 36)
+        stringPick: g.stringPick ?? 0.35
     };
 }
 

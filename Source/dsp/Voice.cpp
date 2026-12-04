@@ -111,47 +111,6 @@ void Voice::start (const VoiceSpec& s, int midiNote, float velocity,
     wtPosSmoothA = clampf (spec.osc1.wtPos, 0.0f, 1.0f);
     wtPosSmoothB = clampf (spec.osc2.wtPos, 0.0f, 1.0f);
 
-    customA.clear();
-    customB.clear();
-    auto buildCustom = [&] (const OscSpec& osc, std::vector<float>& table)
-    {
-        if (osc.type != OscType::Custom && osc.type != OscType::CustomAttack)
-            return;
-        const bool attack = osc.type == OscType::CustomAttack;
-        const float scale = attack ? 0.65f : 0.15f;
-        const int n = 2048;
-        table.assign ((size_t) n, 0.0f);
-        float peak = 0.0f;
-        const int maxH = std::min (32, (int) osc.harmonics.size() - 1);
-        for (int i = 0; i < n; ++i)
-        {
-            const float p = (float) i / (float) n;
-            float v = 0.0f;
-            if (maxH >= 1)
-            {
-                for (int h = 1; h <= maxH; ++h)
-                {
-                    const float amp = h < (int) osc.harmonics.size() ? osc.harmonics[(size_t) h] : 0.0f;
-                    if (std::abs (amp) < 1.0e-7f) continue;
-                    v += amp * scale * std::cos (2.0f * (float) kPi * (float) h * p)
-                       + amp * std::sin (2.0f * (float) kPi * (float) h * p);
-                }
-            }
-            else
-            {
-                v = std::sin (2.0f * (float) kPi * p)
-                  + 0.45f * std::sin (4.0f * (float) kPi * p)
-                  + 0.25f * std::sin (6.0f * (float) kPi * p);
-            }
-            table[(size_t) i] = v;
-            peak = std::max (peak, std::abs (v));
-        }
-        if (peak > 1.0e-6f)
-            for (auto& x : table) x /= peak;
-    };
-    buildCustom (spec.osc1, customA);
-    buildCustom (spec.osc2, customB);
-
     configureEnvelope (ampAEnv, spec.ampA);
     configureEnvelope (ampBEnv, spec.ampB);
     configureEnvelope (modEnv, spec.modEnv);
@@ -183,10 +142,6 @@ void Voice::start (const VoiceSpec& s, int midiNote, float velocity,
     fmEnvGain = std::max (0.0f, spec.fmAmount * 12.0f);
     fmDecayTime = std::max (0.03f, spec.modEnv.decay);
     fmDecayPos = 0.0;
-    osc2LevelEnv = 1.0f;
-    osc2DecayTime = std::max (0.035f, spec.modEnv.decay);
-    osc2DecayPos = 0.0;
-    osc2LevelTarget = 0.0001f;
 
     for (int ch = 0; ch < 2; ++ch)
     {
@@ -209,7 +164,7 @@ void Voice::start (const VoiceSpec& s, int midiNote, float velocity,
     drivePreB = 1.0f;
     drivePostB = 1.0f;
 
-    const float noiseQ = spec.customAttack ? 1.8f : 0.9f;
+    const float noiseQ = 0.9f;
     noiseBandpass.setCoefficients (Biquad::Bandpass, spec.noise.freq, noiseQ, 0.0, sr);
 
     telemetry = {};
@@ -377,17 +332,6 @@ float Voice::oscSample (int type, double phase, double dt) const noexcept
         default: // sine
             return (float) std::sin (2.0 * kPi * p);
     }
-}
-
-float Voice::customSample (const std::vector<float>& table, double phase) const noexcept
-{
-    if (table.empty()) return 0.0f;
-    const double p = phase - std::floor (phase);
-    const float x = (float) p * (float) table.size();
-    const int i0 = (int) x % (int) table.size();
-    const int i1 = (i0 + 1) % (int) table.size();
-    const float frac = x - std::floor (x);
-    return table[(size_t) i0] + (table[(size_t) i1] - table[(size_t) i0]) * frac;
 }
 
 float Voice::wavetableSample (const Wavetable& wt, double phase, float posA, float posB) const noexcept
@@ -576,10 +520,6 @@ void Voice::render (juce::AudioBuffer<float>& bus, int startSample, int numSampl
                         s = tableB ? wavetableSample (*tableB, p, wtPosSmoothB, 0.0f)
                                    : oscSample (1, p, d);
                         break;
-                    case OscType::Custom:
-                    case OscType::CustomAttack:
-                        s = customSample (customB, p);
-                        break;
                     case OscType::Sine:     s = oscSample (0, p, d); break;
                     case OscType::Square:   s = oscSample (2, p, d); break;
                     case OscType::Triangle: s = oscSample (3, p, d); break;
@@ -594,20 +534,9 @@ void Voice::render (juce::AudioBuffer<float>& bus, int startSample, int numSampl
         }
         const float modSignal = clampf (0.5f * (modL + modR) / std::sqrt ((float) unisB), -1.0f, 1.0f);
 
-        if (spec.customAttack && osc2DecayPos < osc2DecayTime)
-        {
-            osc2DecayPos += (double) dt;
-            const float u = clampf ((float) (osc2DecayPos / osc2DecayTime), 0.0f, 1.0f);
-            osc2LevelEnv = std::pow (osc2LevelTarget, u);
-        }
-        else if (spec.customAttack)
-        {
-            osc2LevelEnv = osc2LevelTarget;
-        }
-
         const float warpB = clampf (spec.osc2.warp + modValue (DstOsc2Warp, src), 0.0f, 1.0f);
         const float osc2Gain = (osc2Level + modValue (DstOsc2Level, src) * 0.8f)
-                             * osc2LevelEnv / std::sqrt ((float) unisB);
+                             / std::sqrt ((float) unisB);
         const float envBGain = envB + modValue (DstOsc2AmpSustain, src) * 0.5f;
         const float osc2L = wavefold (modL * osc2Gain, warpB) * envBGain;
         const float osc2R = wavefold (modR * osc2Gain, warpB) * envBGain;
@@ -630,10 +559,6 @@ void Voice::render (juce::AudioBuffer<float>& bus, int startSample, int numSampl
                 case OscType::Wavetable:
                     s = tableA ? wavetableSample (*tableA, p, wtPosSmoothA, 0.0f)
                                : oscSample (1, p, d);
-                    break;
-                case OscType::Custom:
-                case OscType::CustomAttack:
-                    s = customSample (customA, p);
                     break;
                 case OscType::Sine:     s = oscSample (0, p, d); break;
                 case OscType::Square:   s = oscSample (2, p, d); break;
@@ -695,7 +620,7 @@ void Voice::render (juce::AudioBuffer<float>& bus, int startSample, int numSampl
             }
             const float cutoff = clampf (spec.noise.freq + modValue (DstNoiseFreq, src) * 6000.0f, 120.0f, 12000.0f);
             if ((coeffCounter & 31) == 0)
-                noiseBandpass.setCoefficients (Biquad::Bandpass, cutoff, spec.customAttack ? 1.8 : 0.9, 0.0, sr);
+                noiseBandpass.setCoefficients (Biquad::Bandpass, cutoff, 0.9, 0.0, sr);
             n = noiseBandpass.process (n);
             // N.LVL est modulé dans le domaine du niveau (0..1), pas en absolu
             // sur le gain final : le montant reste lisible et ne part pas en

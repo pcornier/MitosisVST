@@ -96,8 +96,6 @@ OscType oscTypeFromString (const juce::String& s)
     if (s == "square") return OscType::Square;
     if (s == "triangle") return OscType::Triangle;
     if (s == "wavetable") return OscType::Wavetable;
-    if (s == "custom") return OscType::Custom;
-    if (s == "custom_attack") return OscType::CustomAttack;
     if (s == "off") return OscType::Off;
     if (s == "string") return OscType::String;
     return OscType::Saw;
@@ -261,9 +259,6 @@ VoiceSpec SpecParser::voice (const juce::var& v)
         osc.wtPos = (float) getNum (o, "wtPos", 0.5);
         osc.level = (float) getNum (o, "level", 0.5);
         osc.wavetable = getString (o, "wt", "").toStdString();
-        if (auto* h = getProp(o, "harmonics").getArray())
-            for (auto& x : *h)
-                osc.harmonics.push_back ((float) asNumber (x));
     };
     parseOsc ("osc1", s.osc1);
     parseOsc ("osc2", s.osc2);
@@ -314,9 +309,6 @@ VoiceSpec SpecParser::voice (const juce::var& v)
     s.stringDamping = (float) getNum (v, "stringDamping", 0.55);
     s.stringFeedback = (float) getNum (v, "stringFeedback", 0.996);
     s.stringPick = (float) getNum (v, "stringPick", 0.35);
-    s.customAttack = getBool (v, "customAttack", false);
-    s.transient = getBool (v, "transient", false);
-    s.transientRate = (float) getNum (v, "transientRate", 1.0);
     return s;
 }
 

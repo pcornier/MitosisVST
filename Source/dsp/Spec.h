@@ -8,7 +8,7 @@
 namespace mitosis
 {
 
-enum class OscType { Sine, Saw, Square, Triangle, Wavetable, Custom, CustomAttack, Off, String };
+enum class OscType { Sine, Saw, Square, Triangle, Wavetable, Off, String };
 enum class SubType { Sine, Triangle, Saw, Square };
 enum class NoiseType { White, Pink, Brown };
 enum class FilterType { Off, Lowpass, Highpass, Bandpass, Notch, Peaking, CombPlus, CombMinus };
@@ -53,7 +53,6 @@ struct OscSpec
     float wtPos = 0.5f;
     float level = 0.75f;
     std::string wavetable;
-    std::vector<float> harmonics;
 };
 
 struct SubSpec
@@ -136,9 +135,6 @@ struct VoiceSpec
     float stringDamping = 0.55f;
     float stringFeedback = 0.996f;
     float stringPick = 0.35f;
-    bool customAttack = false;
-    bool transient = false;
-    float transientRate = 1.0f;
 };
 
 struct ChorusSpec
