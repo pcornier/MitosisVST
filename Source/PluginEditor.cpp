@@ -426,6 +426,7 @@ void MitosisAudioProcessorEditor::sendTelemetry()
     obj->setProperty ("scope", juce::var (scope));
     obj->setProperty ("peakL", (double) snap.peakL);
     obj->setProperty ("peakR", (double) snap.peakR);
+    obj->setProperty ("voicesActive", processor.getEngine().getActiveVoiceCount());
     obj->setProperty ("lfo1", (double) snap.lfo1);
     obj->setProperty ("lfo2", (double) snap.lfo2);
     obj->setProperty ("lfo1Phase", (double) snap.lfo1Phase);

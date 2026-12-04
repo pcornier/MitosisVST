@@ -350,6 +350,14 @@
             background-color: rgba(16, 185, 129, 0.04);
             box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.32);
         }
+        /* Plasma du patch : rendu 140x16 agrandi en pixels carrés (2x). */
+        .pad-plasma {
+            display: block;
+            width: 100%;
+            height: 32px;
+            background: #05070b;
+            image-rendering: pixelated;
+        }
         .knob-svg { cursor: ns-resize; touch-action: none; }
         .knob-fine .knob-svg { cursor: crosshair; }
         .knob-fine .knob-val { color: #fbbf24 !important; }
@@ -9827,6 +9835,309 @@ function midiDisable() {
 /* ============================================================================
    7. UI RENDERING (GRID, KNOBS, KEYBOARD, SCOPE)
    ============================================================================ */
+/* ============================================================================
+   PLASMA DES CARTES // visuel déterministe lié au génome
+   ----------------------------------------------------------------------------
+   Rendu 140x16 agrandi en 2x (pixels carrés), palette V3, mode Bands.
+   Le motif est stable pour un patch donné : il est semé par un hash des
+   paramètres, pas par l'index de la carte. L'animation ne tourne que pour la
+   carte active, est pilotée par le niveau de sortie et s'arrête au silence.
+   ============================================================================ */
+const PAD_PLASMA_TAU = Math.PI * 2;
+const PAD_PLASMA_PALETTES = {
+    PAD:    { a: [.50,.34,.58], b: [.42,.36,.42], c: [1,1,1], d: [.10,.42,.78] },
+    BASS:   { a: [.56,.30,.22], b: [.44,.34,.26], c: [1,1,1], d: [.00,.18,.42] },
+    PLUCK:  { a: [.32,.50,.52], b: [.40,.36,.44], c: [1,1,1], d: [.55,.20,.90] },
+    LEAD:   { a: [.52,.30,.52], b: [.44,.34,.44], c: [1,1,1], d: [.80,.10,.35] },
+    DEFAULT:{ a: [.44,.40,.54], b: [.40,.36,.42], c: [1,1,1], d: [.20,.50,.80] }
+};
+
+function padPlasmaClamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+
+function padPlasmaCosPalette(t, p) {
+    const f = x => p.a[x] + p.b[x] * Math.cos(PAD_PLASMA_TAU * (p.c[x] * t + p.d[x]));
+    return [padPlasmaClamp01(f(0)), padPlasmaClamp01(f(1)), padPlasmaClamp01(f(2))];
+}
+
+function padPlasmaMulberry32(a) {
+    return function () {
+        a |= 0; a = a + 0x6D2B79F5 | 0;
+        let t = Math.imul(a ^ a >>> 15, 1 | a);
+        t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+        return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+}
+
+function padPlasmaFamily(g, type) {
+    type = type || ((typeof classifyGenome === 'function') ? classifyGenome(g) : 'DEFAULT');
+    if (type === 'PAD' || type === 'TEXTURE' || type === 'WIND') return 'PAD';
+    if (type === 'BASS' || type === 'SUB' || type === 'ACID' || type === 'DRUM') return 'BASS';
+    if (type === 'PLUCK' || type === 'MALLET' || type === 'BELL' || type === 'KEYS' || type === 'SEQ') return 'PLUCK';
+    if (type === 'LEAD' || type === 'FX') return 'LEAD';
+    return 'DEFAULT';
+}
+
+function padPlasmaGravity(g, type, bright) {
+    // Gravité visuelle : plus l'instrument est grave/sombre, plus le plasma
+    // tire vers le rouge/noir. Détecté sur les paramètres, pas sur le nom seul.
+    let gravity = 0;
+    const tag = String((g && g.archVariant) || '').toUpperCase();
+    if (type === 'BASS' || type === 'SUB' || type === 'ACID') gravity += .55;
+    else if (type === 'DRUM') gravity += /KICK|BOOM|TOM|GROWL|SUB|PERC/.test(tag) ? .45 : .12;
+
+    const oct = Math.min(Number(g.osc1Octave) || 0, Number(g.osc2Octave) || 0);
+    gravity += padPlasmaClamp01(-oct / 2) * .16;
+    gravity += padPlasmaClamp01(Number(g.subLevel) || 0) * .22;
+    gravity += Math.pow(1 - bright, 1.35) * .42;
+    if ((Number(g.ampAttack) || 0) > .8 && bright < .55) gravity += .10;
+    if (/DARKMATTER|DARK|DRONE|BOOM|GROWL|PSY_BASS/.test(tag)) gravity += .18;
+    if (type === 'PAD' && bright < .45 && (Number(g.subLevel) || 0) > .18) gravity += .12;
+    return Math.pow(padPlasmaClamp01(gravity), .8);
+}
+
+function padPlasmaSeed(g) {
+    let str = '';
+    try {
+        // Le nom et le label de variante ne changent pas le son : on les
+        // exclut pour que renommer un patch ne modifie pas son plasma.
+        const copy = Object.assign({}, g);
+        delete copy.name;
+        delete copy.variantLabel;
+        str = JSON.stringify(copy);
+    } catch (e) {
+        str = String(g && g.name || '');
+    }
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < str.length; ++i) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+}
+
+function padPlasmaHueMatrix(deg) {
+    const a = deg * Math.PI / 180;
+    const c = Math.cos(a), s = Math.sin(a);
+    return [
+        .213 + c * .787 - s * .213, .715 - c * .715 - s * .715, .072 - c * .072 + s * .928,
+        .213 - c * .213 + s * .143, .715 + c * .285 + s * .140, .072 - c * .072 - s * .283,
+        .213 - c * .213 - s * .787, .715 - c * .715 + s * .715, .072 + c * .928 + s * .072
+    ];
+}
+
+function padPlasmaParams(g) {
+    const noise = padPlasmaClamp01(Number(g.noiseLevel) || 0);
+    const cutoff = Math.max(60, Number(g.filterCutoff) || 8000);
+    const bright = padPlasmaClamp01((Math.log10(cutoff) - 1.8) / 2.4);
+    const motion = padPlasmaClamp01(Math.abs((Number(g.osc1Warp) || 0) - .5) * .7
+                                  + (Number(g.fmAmount) || 0) * .6);
+    const type = (typeof classifyGenome === 'function') ? classifyGenome(g) : 'DEFAULT';
+    const gravity = padPlasmaGravity(g, type, bright);
+    const seed = padPlasmaSeed(g);
+    // ±90° de rotation de teinte par patch : même famille, mais chaque patch
+    // a sa propre couleur. Les patches graves réduisent la rotation pour
+    // rester dans les rouges/noirs.
+    const hueShift = (((seed >>> 8) % 181) - 90) * (1 - gravity * .60);
+    return {
+        pal: PAD_PLASMA_PALETTES[padPlasmaFamily(g, type)] || PAD_PLASMA_PALETTES.DEFAULT,
+        seed,
+        hue: padPlasmaHueMatrix(hueShift),
+        gravity,
+        detail: .30 + bright * .45 + noise * .25 + motion * .20
+    };
+}
+
+function padPlasmaRender(canvas, g, phase, params) {
+    if (!canvas || !g) return;
+    const ctx = canvas.getContext('2d', { alpha: false });
+    if (!ctx) return;
+    const P = params || padPlasmaParams(g);
+    const w = canvas.width, h = canvas.height;
+    const img = ctx.createImageData(w, h);
+    const d = img.data;
+    const pal = P.pal;
+    const detail = P.detail;
+    const rnd = padPlasmaMulberry32(P.seed);
+    const p1 = rnd() * PAD_PLASMA_TAU;
+    const p2 = rnd() * PAD_PLASMA_TAU;
+    const p3 = rnd() * PAD_PLASMA_TAU;
+    const p4 = rnd() * PAD_PLASMA_TAU;
+    const aspect = w / h;
+    const t = Number.isFinite(phase) ? phase : 0;
+    let idx = 0;
+
+    for (let y = 0; y < h; ++y) {
+        const Y = (y + .5) / h;
+        for (let x = 0; x < w; ++x) {
+            const X = (x + .5) / h;               // coordonnées isotropes
+            const dx = X - aspect / 2, dy = Y - .5;
+            const rad = Math.hypot(dx, dy);
+            let v = Math.sin(X * 1.45 + t + p1)
+                  + Math.sin(Y * 4.00 - t * .78 + p2)
+                  + Math.sin((X + Y) * 2.10 + t * .45 + p3)
+                  + Math.sin(rad * 5.60 - t * .85 + p4);
+            v += detail * Math.sin(X * 4.20 - Y * 3.10 + t * 1.10 + p2)
+               + detail * .6 * Math.sin(Y * 6.40 + X * 2.30 - t * .70 + p3);
+
+            let k = padPlasmaClamp01((v + (4 + detail * 1.6)) / (8 + detail * 3.2));
+            const bands = 7;
+            const q = Math.floor(k * bands) / (bands - 1);
+            k = k * .35 + q * .65;
+            k = Math.pow(k, 1.35);
+
+            const [cr, cg, cb] = padPlasmaCosPalette(k, pal);
+            const m = P.hue;
+            let rr = padPlasmaClamp01(m[0] * cr + m[1] * cg + m[2] * cb);
+            let gg = padPlasmaClamp01(m[3] * cr + m[4] * cg + m[5] * cb);
+            let bb = padPlasmaClamp01(m[6] * cr + m[7] * cg + m[8] * cb);
+
+            // Gravité : les sons graves glissent vers un ramp rouge/noir,
+            // avec des hautes lumières orange (façon DARKMATTER).
+            if (P.gravity > .01) {
+                const lum = .2126 * rr + .7152 * gg + .0722 * bb;
+                const dark = .07 + Math.pow(lum, 1.22) * 1.04;
+                const warm = .006 + Math.pow(lum, 1.95) * .32;
+                const ember = .010 + Math.pow(lum, 2.55) * .09;
+                const g0 = P.gravity;
+                rr = rr * (1 - g0) + dark * g0;
+                gg = gg * (1 - g0) + warm * g0;
+                bb = bb * (1 - g0) + ember * g0;
+                const dim = 1 - g0 * .12;
+                rr *= dim; gg *= dim; bb *= dim;
+            }
+
+            d[idx++] = (padPlasmaClamp01(rr) * 255) | 0;
+            d[idx++] = (padPlasmaClamp01(gg) * 255) | 0;
+            d[idx++] = (padPlasmaClamp01(bb) * 255) | 0;
+            d[idx++] = 255;
+        }
+    }
+    ctx.putImageData(img, 0, 0);
+}
+
+const PAD_PLASMA_TELEMETRY = !!(window.MitosisNative && window.MitosisNative.available);
+const padPlasmaState = {
+    running: false, settling: false, canvas: null, g: null, idx: -1,
+    params: null, phase: 0, settleFrom: 0, settleStart: 0, lastTs: 0,
+    lastDraw: 0, startAt: 0, silentSince: 0, maxUntil: 0, raf: 0
+};
+let padPlasmaPeak = 0;
+let padPlasmaVoices = 0;
+let padPlasmaTelemetryAt = 0;
+let padPlasmaLastPeak = 0;
+
+function stopPadPlasma(restore) {
+    const s = padPlasmaState;
+    if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; }
+    if (!s.running) return;
+    const canvas = s.canvas;
+    const g = s.g;
+    s.running = false;
+    s.settling = false;
+    s.canvas = null;
+    s.g = null;
+    s.params = null;
+    s.idx = -1;
+    if (restore && canvas && g) padPlasmaRender(canvas, g, 0);
+}
+
+function startPadPlasma(idx, durationMs) {
+    const g = population[idx];
+    const canvas = document.querySelector(`#pad-card-${idx} canvas.pad-plasma`);
+    if (!g || !canvas) return;
+    if (padPlasmaState.running) stopPadPlasma(true);
+    const now = performance.now();
+    const tail = PAD_PLASMA_TELEMETRY ? 6000 : 700;
+    Object.assign(padPlasmaState, {
+        running: true, settling: false, canvas, g, idx, params: padPlasmaParams(g),
+        phase: 0, settleFrom: 0, settleStart: 0,
+        lastTs: 0, lastDraw: 0, startAt: now, silentSince: 0,
+        maxUntil: now + Math.min(16000, Math.max(1200, (durationMs || 2500) + tail))
+    });
+    padPlasmaState.raf = requestAnimationFrame(padPlasmaTick);
+}
+
+function padPlasmaBeginSettle(now) {
+    const s = padPlasmaState;
+    if (s.settling) return;
+    s.settling = true;
+    s.settleFrom = s.phase;
+    s.settleStart = now;
+    s.lastDraw = 0;
+}
+
+function padPlasmaTick(now) {
+    const s = padPlasmaState;
+    if (!s.running) return;
+    if (!s.lastTs) s.lastTs = now;
+    const dt = Math.min(.05, (now - s.lastTs) / 1000);
+    s.lastTs = now;
+
+    const telemetryFresh = PAD_PLASMA_TELEMETRY && (now - padPlasmaTelemetryAt) < 500;
+    const peak = telemetryFresh ? padPlasmaPeak : 0;
+
+    if (s.settling) {
+        const u = Math.min(1, (now - s.settleStart) / 300);
+        const e = 1 - Math.pow(1 - u, 3);
+        s.phase = s.settleFrom * (1 - e);
+        if (!s.lastDraw || now - s.lastDraw >= 1000 / 30) {
+            padPlasmaRender(s.canvas, s.g, s.phase, s.params);
+            s.lastDraw = now;
+        }
+        if (u >= 1) { stopPadPlasma(true); return; }
+        s.raf = requestAnimationFrame(padPlasmaTick);
+        return;
+    }
+
+    if (telemetryFresh) {
+        const audible = padPlasmaVoices > 0 || peak > .0015;
+        if (audible) {
+            s.silentSince = 0;
+        } else if (!s.silentSince) {
+            s.silentSince = now;
+        }
+        if ((s.silentSince && now - s.silentSince > 180 && now - s.startAt > 250)
+            || now > s.maxUntil) {
+            padPlasmaBeginSettle(now);
+            s.raf = requestAnimationFrame(padPlasmaTick);
+            return;
+        }
+    } else if (now > s.maxUntil) {
+        padPlasmaBeginSettle(now);
+        s.raf = requestAnimationFrame(padPlasmaTick);
+        return;
+    }
+
+    const dynamic = telemetryFresh ? peak : .55;
+    const fps = 14 + 46 * Math.min(1, dynamic * 5);
+    const speed = .22 + 2.2 * Math.min(1, dynamic * 3.5);
+    if (!s.lastDraw || now - s.lastDraw >= 1000 / fps) {
+        s.phase += dt * speed;
+        padPlasmaRender(s.canvas, s.g, s.phase, s.params);
+        s.lastDraw = now;
+    }
+    s.raf = requestAnimationFrame(padPlasmaTick);
+}
+
+if (window.MitosisNative && window.MitosisNative.on) {
+    window.MitosisNative.on('telemetry', (t) => {
+        if (!t) return;
+        const peak = Math.max(Number(t.peakL) || 0, Number(t.peakR) || 0);
+        padPlasmaPeak = peak;
+        padPlasmaVoices = Number(t.voicesActive) || 0;
+        padPlasmaTelemetryAt = performance.now();
+        // Note-on MIDI : démarre l'animation de la carte active sur un front montant.
+        if (peak > .004 && padPlasmaLastPeak <= .004
+            && !padPlasmaState.running && !padPlasmaState.settling) {
+            const idx = activeEditorIndex;
+            const gridView = document.getElementById('view-grid');
+            const gridVisible = gridView && !gridView.classList.contains('view-hidden');
+            if (gridVisible && idx >= 0 && population[idx]) startPadPlasma(idx, 6000);
+        }
+        padPlasmaLastPeak = peak;
+    });
+}
+
 function generateGenomeVisualSVG(g, idx) {
     // 16-gene chromatic DNA matrix (8x2 colored squares encoding the genome)
     const waveHueMap = { sawtooth: 192, square: 342, triangle: 42, sine: 158, wavetable: 285 };
@@ -11045,6 +11356,7 @@ function drawFilterCurve(live = null) {
 }
 
 function renderGrid() {
+    stopPadPlasma(false);
     const grid = document.getElementById('patch-grid');
     grid.innerHTML = '';
     population.forEach((g, idx) => {
@@ -11059,15 +11371,8 @@ function renderGrid() {
                     <span class="truncate text-xs font-bold text-white">${g.name || 'GENOME'}</span>
                 </div>
             </div>
-            <div class="flex items-center gap-2 bg-[#0b0e14] p-1">
-                <div class="flex flex-col justify-center gap-0.5 text-[9px] font-mono-tech text-gray-500 leading-tight shrink-0">
-                    <div class="flex gap-2.5">
-                        <span>CUT <span class="text-gray-200">${Math.round(g.filterCutoff)}</span></span>
-                        <span>DEC <span class="text-gray-200">${g.ampDecay.toFixed(2)}s</span></span>
-                    </div>
-                    <div>SUS <span class="text-gray-200">${Math.round(g.ampSustain * 100)}%</span></div>
-                </div>
-                <div class="flex-1 min-w-0">${generateGenomeVisualSVG(g, idx)}</div>
+            <div class="bg-[#0b0e14] overflow-hidden py-1">
+                <canvas class="pad-plasma" width="140" height="16"></canvas>
             </div>
             <div class="flex items-center justify-between gap-1.5 pt-1">
                 <button data-action="select" data-idx="${idx}" class="px-2 py-1 rounded text-[10px] font-mono-tech ${isSel ? 'bg-cyan-500 text-black font-bold' : 'bg-[#232936] text-gray-300'}">
@@ -11118,6 +11423,8 @@ function renderGrid() {
             playPad(idx);
         });
         grid.appendChild(card);
+        const plasma = card.querySelector('canvas.pad-plasma');
+        if (plasma) padPlasmaRender(plasma, g, 0);
     });
 }
 
@@ -11264,6 +11571,10 @@ function playPad(idx) {
     } else {
         getChordNotes(rootMidi).forEach(n => startPolyVoice(n, g, holdSec));
     }
+
+    // Le plasma suit le son : démarrage immédiat, puis vitesse pilotée par
+    // l'enveloppe de sortie et arrêt au silence (télémétrie).
+    startPadPlasma(idx, previewMs);
 
     const el = document.getElementById(`pad-card-${idx}`);
     if (el) {
@@ -13413,6 +13724,7 @@ function loadLocalSettings() {
 
 function switchView(viewName) {
     if (parentEditIndex >= 0 && viewName !== 'synth') syncParentEdit();
+    if (viewName !== 'grid') stopPadPlasma(true);
     currentViewName = viewName;
     document.getElementById('view-grid').classList.toggle('view-hidden', viewName !== 'grid');
     document.getElementById('view-synth').classList.toggle('view-hidden', viewName !== 'synth');
