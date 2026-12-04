@@ -855,10 +855,12 @@
                         <option value="PAD">PAD / ATMOS</option>
                         <option value="FX">FX / SFX</option>
                         <option value="MADLAB">MAD LAB / CHAOS</option>
-                        <option value="KICK">KICK / BASS DRUM</option>
-                        <option value="SNARE">SNARE / CLAP</option>
-                        <option value="HIHAT">HIHAT / PERC</option>
-                        <option value="DRUM">DRUM / PERC</option>
+                        <!-- Percussions masquées pour l'instant. Retirer `hidden`
+                             et les entrées de HIDDEN_ARCHETYPES pour les réactiver. -->
+                        <option value="KICK" hidden>KICK / BASS DRUM</option>
+                        <option value="SNARE" hidden>SNARE / CLAP</option>
+                        <option value="HIHAT" hidden>HIHAT / PERC</option>
+                        <option value="DRUM" hidden>DRUM / PERC</option>
                         <option value="PSY_BASS">PSY BASS / ACID</option>
                         <option value="ACID">ACID / 303</option>
                         <option value="TEXTURE">TEXTURE / ATMOS</option>
@@ -1429,12 +1431,15 @@ let tempoBpm = 120;
 let ampSyncEnabled = false;
 let ampSyncBeatsA = 0.5; // division ENV A (OSC A) quand SYNC est actif
 let ampSyncBeatsB = 0.5; // division ENV B (OSC B) quand SYNC est actif
-let ampEnvSpeedA = 1; // multiplicateur global de l'enveloppe amp OSC A hors SYNC
-let ampEnvSpeedB = 1; // multiplicateur global de l'enveloppe amp OSC B hors SYNC
+// Legacy : ces globaux ne servent plus qu'à migrer les anciens projets.
+// Les multiplicateurs effectifs sont stockés par patch (ampSpeedA/B).
+let ampEnvSpeedA = 1;
+let ampEnvSpeedB = 1;
 let ampEnvTarget = 'a'; // enveloppe amp affichée/éditée : 'a' (OSC A) ou 'b' (OSC B)
 let modSyncEnabled = false;
 let modSyncBeats = 0.5; // division propre à ENV2 (1/8 par défaut)
-let modEnvSpeed = 1; // multiplicateur global de l'enveloppe de modulation hors SYNC
+// Legacy : utilisé pour migrer les anciens projets (modSpeed/env3Speed par patch).
+let modEnvSpeed = 1;
 let env3SyncEnabled = false;
 let env3SyncBeats = 1; // division propre à ENV3
 let env3Speed = 1;
@@ -5632,11 +5637,17 @@ function applyArchetypeTimbreModes(g, arch) {
     }
 }
 
+// Catégories de percussion temporairement masquées : ni dans le sélecteur,
+// ni dans les tirages ALL. Le code de génération reste en place pour pouvoir
+// les réactiver plus tard.
+const HIDDEN_ARCHETYPES = new Set(['KICK', 'SNARE', 'HIHAT', 'DRUM']);
+
 function createDefaultGenome(archetype = 'ALL', forcedVariant = null) {
+    if (HIDDEN_ARCHETYPES.has(archetype)) archetype = 'ALL';
     if (archetype === 'MADLAB') return createMadLabGenome();
     const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
     const arch = archetype === 'ALL'
-        ? pick(['KEYS', 'PLUCK', 'LEAD', 'WIND', 'BASS', 'PSY_BASS', 'ACID', 'SUB', 'PAD', 'TEXTURE', 'SEQ', 'FX', 'KICK', 'SNARE', 'HIHAT', 'DRUM'])
+        ? pick(['KEYS', 'PLUCK', 'LEAD', 'WIND', 'BASS', 'PSY_BASS', 'ACID', 'SUB', 'PAD', 'TEXTURE', 'SEQ', 'FX'])
         : archetype;
     const g = {
         arch,
@@ -5860,6 +5871,7 @@ function createDefaultGenome(archetype = 'ALL', forcedVariant = null) {
         applyWindVariation(result, arch);
         result = applyFilterRandomization(result, arch, 0.35);
     }
+    ensureEnvSpeeds(result, { ampA: 1, ampB: 1, mod: 1, env3: 1 });
     return sanitizeModMatrixTargets(result);
 }
 
@@ -6234,6 +6246,8 @@ const ARCHETYPE_TARGETS = {
 };
 
 function applyArchetypeBias(g, archetype, strength = 0.30) {
+    if (HIDDEN_ARCHETYPES.has(archetype)) archetype = 'ALL';
+    if (archetype === 'ALL') return g;
     // Pour les familles à variants (FX, PAD, BASS/SUB, percussions), on suit la
     // sous-famille du patch (riser, verre, drone, 808, reese...) si elle existe :
     // l'évolution conserve l'architecture d'origine.
@@ -8109,6 +8123,24 @@ function env3SyncBeatsFor(g) {
     return g && typeof g.env3SyncBeats === 'number' ? g.env3SyncBeats : env3SyncBeats;
 }
 
+/* Multiplicateurs de temps d'enveloppe stockés par patch. Les anciens projets
+   n'ont pas ces champs : on les initialise depuis les globaux au chargement,
+   puis chaque patch garde les siens (plus de fuite entre patches). */
+function ensureEnvSpeeds(g, defaults) {
+    if (!g) return;
+    const d = defaults || {};
+    if (!Number.isFinite(g.ampSpeedA)) g.ampSpeedA = Number.isFinite(d.ampA) ? d.ampA : 1;
+    if (!Number.isFinite(g.ampSpeedB)) g.ampSpeedB = Number.isFinite(d.ampB) ? d.ampB : 1;
+    if (!Number.isFinite(g.modSpeed)) g.modSpeed = Number.isFinite(d.mod) ? d.mod : 1;
+    if (!Number.isFinite(g.env3Speed)) g.env3Speed = Number.isFinite(d.env3) ? d.env3 : 1;
+}
+
+function migrateEnvSpeeds(list, defaults) {
+    if (!list) return;
+    if (Array.isArray(list)) list.forEach(g => ensureEnvSpeeds(g, defaults));
+    else ensureEnvSpeeds(list, defaults);
+}
+
 /* Timing effectif ENV1 (ampli). Sync désactivé : A/D/R du patch en secondes.
    Sync actif : toute l'enveloppe (A+D+R) tient dans la division, proportions conservées. */
 function getAmpTiming(g) {
@@ -8116,10 +8148,11 @@ function getAmpTiming(g) {
     const baseDec = Math.max(0.03, g.ampDecay || 0.4);
     const baseRel = Math.max(0.04, g.ampRelease || 0.3);
     if (!ampSyncOn(g, 'ampA')) {
+        const speed = Number.isFinite(g.ampSpeedA) ? g.ampSpeedA : 1;
         return {
-            attack: Math.max(0.001, baseAtk * ampEnvSpeedA),
-            decay: Math.max(0.03, baseDec * ampEnvSpeedA),
-            release: Math.max(0.04, baseRel * ampEnvSpeedA)
+            attack: Math.max(0.001, baseAtk * speed),
+            decay: Math.max(0.03, baseDec * speed),
+            release: Math.max(0.04, baseRel * speed)
         };
     }
 
@@ -8139,10 +8172,11 @@ function getOsc2AmpTiming(g) {
     const baseDec = Math.max(0.03, g.osc2AmpDecay ?? g.ampDecay ?? 0.4);
     const baseRel = Math.max(0.04, g.osc2AmpRelease ?? g.ampRelease ?? 0.3);
     if (!ampSyncOn(g, 'ampB')) {
+        const speed = Number.isFinite(g.ampSpeedB) ? g.ampSpeedB : 1;
         return {
-            attack: Math.max(0.001, baseAtk * ampEnvSpeedB),
-            decay: Math.max(0.03, baseDec * ampEnvSpeedB),
-            release: Math.max(0.04, baseRel * ampEnvSpeedB)
+            attack: Math.max(0.001, baseAtk * speed),
+            decay: Math.max(0.03, baseDec * speed),
+            release: Math.max(0.04, baseRel * speed)
         };
     }
 
@@ -8170,9 +8204,10 @@ function getModTiming(g) {
     const baseAtk = Math.max(0.001, g.modAttack || 0.002);
     const baseDec = Math.max(0.015, g.modDecay || 0.14);
     if (!modSyncOn(g)) {
+        const speed = Number.isFinite(g.modSpeed) ? g.modSpeed : 1;
         return {
-            attack: Math.max(0.001, baseAtk * modEnvSpeed),
-            decay: Math.max(0.015, baseDec * modEnvSpeed)
+            attack: Math.max(0.001, baseAtk * speed),
+            decay: Math.max(0.015, baseDec * speed)
         };
     }
 
@@ -8194,10 +8229,11 @@ function getEnv3Timing(g) {
     const baseDec = Math.max(0.015, g.env3Decay ?? 0.4);
     const baseRel = Math.max(0.04, g.env3Release ?? 0.4);
     if (!env3SyncOn(g)) {
+        const speed = Number.isFinite(g.env3Speed) ? g.env3Speed : 1;
         return {
-            attack: Math.max(0.001, baseAtk * env3Speed),
-            decay: Math.max(0.015, baseDec * env3Speed),
-            release: Math.max(0.04, baseRel * env3Speed)
+            attack: Math.max(0.001, baseAtk * speed),
+            decay: Math.max(0.015, baseDec * speed),
+            release: Math.max(0.04, baseRel * speed)
         };
     }
     const total = syncBeatsToSeconds(env3SyncBeatsFor(g));
@@ -9637,13 +9673,13 @@ function noteOn(rootMidi, velocity = 1) {
     return notes;
 }
 
-function noteOff(rootMidi, notes) {
+function noteOff(rootMidi, notes, fast = false) {
     if (arpHeldRoots.has(rootMidi)) {
         arpRemoveRoot(rootMidi);
         return;
     }
     if (voiceMode === 'poly') {
-        notes.forEach(n => stopPolyVoice(n));
+        notes.forEach(n => stopPolyVoice(n, fast));
         return;
     }
 
@@ -10302,8 +10338,10 @@ function env3BaseSum(g) {
     return Math.max(0.001, (g.env3Attack || 0) + (g.env3Decay || 0) + (g.env3Release || 0));
 }
 
-function ampEnvSpeedForTarget() {
-    return ampEnvTarget === 'b' ? ampEnvSpeedB : ampEnvSpeedA;
+function ampEnvSpeedForTarget(g = population[activeEditorIndex]) {
+    if (!g) return 1;
+    const key = ampEnvTarget === 'b' ? 'ampSpeedB' : 'ampSpeedA';
+    return Number.isFinite(g[key]) ? g[key] : 1;
 }
 
 function ampSyncBeatsForTarget(g = population[activeEditorIndex]) {
@@ -10326,7 +10364,7 @@ function updateAmpDivKnobValue() {
     } else if (ampDrawActive(kind) && Array.isArray(g[envShapeKey(kind)])) {
         el.textContent = formatEnvTime(shapeDurationFor(g, kind));
     } else {
-        el.textContent = formatEnvTime(ampEnvBaseSum(g) * ampEnvSpeedForTarget());
+        el.textContent = formatEnvTime(ampEnvBaseSum(g) * ampEnvSpeedForTarget(g));
     }
 }
 
@@ -10350,7 +10388,7 @@ function updateModDivKnobValue() {
         } else if (env3DrawMode && Array.isArray(g.env3Shape)) {
             el.textContent = formatEnvTime(shapeDurationFor(g, 'env3'));
         } else {
-            el.textContent = formatEnvTime(env3BaseSum(g) * env3Speed);
+            el.textContent = formatEnvTime(env3BaseSum(g) * (Number.isFinite(g.env3Speed) ? g.env3Speed : 1));
         }
         return;
     }
@@ -10360,7 +10398,7 @@ function updateModDivKnobValue() {
     } else if (modDrawMode && Array.isArray(g.modShape)) {
         el.textContent = formatEnvTime(shapeDurationFor(g, 'mod'));
     } else {
-        el.textContent = formatEnvTime(modEnvBaseSum(g) * modEnvSpeed);
+        el.textContent = formatEnvTime(modEnvBaseSum(g) * (Number.isFinite(g.modSpeed) ? g.modSpeed : 1));
     }
 }
 
@@ -10405,16 +10443,16 @@ function renderAmpDivKnob() {
             }
         });
     } else {
+        const speedKey = ampEnvTarget === 'b' ? 'ampSpeedB' : 'ampSpeedA';
         createMiniKnob(container, {
-            min: 0.1, max: 4, step: 0.01, log: true, value: ampEnvSpeedForTarget(),
+            min: 0.1, max: 4, step: 0.01, log: true, value: ampEnvSpeedForTarget(g),
             defaultValue: 1,
             valueId: 'amp-div-val',
             valueFirst: true,
             envGrid: 'amp',
             format: v => formatEnvTime(ampEnvBaseSum(g) * v),
             onChange: v => {
-                if (ampEnvTarget === 'b') ampEnvSpeedB = v;
-                else ampEnvSpeedA = v;
+                g[speedKey] = v;
                 drawAmpEnvelope();
             }
         });
@@ -10501,14 +10539,15 @@ function renderModDivKnob() {
             });
         } else {
             createMiniKnob(container, {
-                min: 0.1, max: 4, step: 0.01, log: true, value: env3Speed,
+                min: 0.1, max: 4, step: 0.01, log: true,
+                value: Number.isFinite(g.env3Speed) ? g.env3Speed : 1,
                 defaultValue: 1,
                 valueId: 'mod-div-val',
                 valueFirst: true,
                 envGrid: 'mod',
                 format: v => formatEnvTime(env3BaseSum(g) * v),
                 onChange: v => {
-                    env3Speed = v;
+                    g.env3Speed = v;
                     drawEnv3Envelope();
                 }
             });
@@ -10548,14 +10587,15 @@ function renderModDivKnob() {
         });
     } else {
         createMiniKnob(container, {
-            min: 0.1, max: 4, step: 0.01, log: true, value: modEnvSpeed,
+            min: 0.1, max: 4, step: 0.01, log: true,
+            value: Number.isFinite(g.modSpeed) ? g.modSpeed : 1,
             defaultValue: 1,
             valueId: 'mod-div-val',
             valueFirst: true,
             envGrid: 'mod',
             format: v => formatEnvTime(modEnvBaseSum(g) * v),
             onChange: v => {
-                modEnvSpeed = v;
+                g.modSpeed = v;
                 drawModEnvelope();
             }
         });
@@ -11545,7 +11585,6 @@ function auditionMidiForGenome(g) {
 function playPad(idx) {
     const g = population[idx];
     if (!g) return;
-    arpReleaseAll();
     const samePatch = manualOctaveOverride && manualOctavePatch === g;
     if (samePatch) {
         // Re-clicking the same patch keeps the manually chosen octave.
@@ -11557,6 +11596,7 @@ function playPad(idx) {
         manualOctavePatch = null;
     }
     if (!autoPreviewEnabled) return;
+    arpReleaseAll();
     const rootMidi = currentBaseMidi;
     const ampTiming = getAmpTiming(g);
     const drawn = ampDrawActive('ampA') && Array.isArray(g.ampShapeA);
@@ -11674,6 +11714,10 @@ function loadVaultState() {
             if (slot < 0 || slot >= VAULT_CAPACITY || next[slot]) return;
             const genome = item.genome;
             if (typeof genome.name !== 'string' || !genome.name) genome.name = 'SAVED PATCH';
+            ensureEnvSpeeds(genome, {
+                ampA: ampEnvSpeedA, ampB: ampEnvSpeedB,
+                mod: modEnvSpeed, env3: env3Speed
+            });
             next[slot] = {
                 genome,
                 playMidi: Number.isFinite(item.playMidi)
@@ -13863,7 +13907,7 @@ function switchKeyboardPointer(pointerId, newKey) {
         oldState.pointers.delete(pointerId);
         if (oldState.pointers.size === 0) {
             oldKey.classList.remove('active');
-            if (oldState.midi !== null) noteOff(oldState.midi, oldState.notes);
+            if (oldState.midi !== null) noteOff(oldState.midi, oldState.notes, true);
             oldState.midi = null;
             oldState.notes = [];
         }
@@ -15664,6 +15708,18 @@ function mitosisImportState(json) {
     }
     if (typeof data.arpSeqSelectedId === 'string' || data.arpSeqSelectedId === null) {
         arpSeqSelectedId = data.arpSeqSelectedId;
+    }
+    // Migration : les anciens projets n'avaient qu'un multiplicateur global
+    // pour les temps d'enveloppe. On le fige dans chaque patch pour éviter
+    // qu'une modification ne contamine toute la population.
+    {
+        const envDefaults = {
+            ampA: ampEnvSpeedA, ampB: ampEnvSpeedB,
+            mod: modEnvSpeed, env3: env3Speed
+        };
+        migrateEnvSpeeds(population, envDefaults);
+        parentPool.forEach(p => ensureEnvSpeeds(p.genome, envDefaults));
+        vaultEntries.forEach(e => { if (e && e.genome) ensureEnvSpeeds(e.genome, envDefaults); });
     }
     // Les paramètres automatisés par l'hôte sont la source de vérité quand un
     // preset est rappelé : on les réapplique au patch actif avant de rendre

@@ -57,6 +57,8 @@ private:
     {
         double phase = 0.0;
         float detuneCents = 0.0f;
+        // Ratio calculé au note-on : évite un pow() par échantillon.
+        double detuneRatio = 1.0;
         // Equal-power stereo pan for the unison voice (Serum-style spread).
         float panL = 1.0f, panR = 1.0f;
     };
@@ -69,12 +71,10 @@ private:
     float polyBlep (double t, double dt) const noexcept;
     void updateNoteState (double glideStep);
     void configureEnvelope (Envelope& env, const EnvSpec& spec) const;
-    // Liste compacte des slots utiles, construite au note-on : modValue est
-    // appelée par échantillon et ne doit parcourir que les slots actifs.
+    // Liste compacte des slots utiles, construite au note-on : la matrice est
+    // accumulée en un passage par échantillon, uniquement sur les slots actifs.
     void rebuildActiveModSlots();
     void updateFilterCoefficients (Biquad& f, FilterType type, float cutoff, float res, float gainDb);
-    void computeVoiceMod (int dest, float& value) const;
-    float modValue (int dest, const std::array<float, 6>& sources) const;
 
     double sr = 48000.0;
     bool active = false, released = false, finished = false;
@@ -117,6 +117,8 @@ private:
     double noiseDecayTime = 0.0;
     float noiseEnvGain = 0.0f;
     double noiseDecayPos = 0.0;
+    float noiseDecayValue = 1.0f;
+    float noiseDecayStep = 1.0f;
     // Ring buffer des échantillons de bruit pour la télémétrie.
     std::array<float, kNoiseTelemetrySamples> noiseTelRing {};
     int noiseTelPos = 0;

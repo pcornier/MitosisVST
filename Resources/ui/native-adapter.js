@@ -36,6 +36,8 @@
             text = 'CPU ' + Math.round(p.load * 100) + '%';
             if (p.xruns > 0) text += ' · XRUN ' + p.xruns;
         }
+        const v = Number(telemetry.voicesActive) || 0;
+        if (v > 0) text += ' · V' + v;
         el.textContent = text;
     }, 400);
 
@@ -43,7 +45,21 @@
     const MAX_POLY = S.maxPolyVoices || 16;
     const MAX_REL = S.maxReleaseVoices || 8;
     let voiceSeq = 0;
+    let lastVoiceMasterKey = '';
+    const voicePatchIds = new WeakMap();
+    let voicePatchIdSeq = 0;
+
+    function voicePatchKey (g) {
+        if (!g) return '';
+        let id = voicePatchIds.get(g);
+        if (!id) {
+            id = ++voicePatchIdSeq;
+            voicePatchIds.set(g, id);
+        }
+        return String(id);
+    }
     let telemetry = { scope: [], voices: [], lfo1: 0, lfo2: 0, lfo1Phase: 0, lfo2Phase: 0, rand1: [], rand2: [] };
+    let lastTelemetryPeak = 0;
     let loaded = false;
     let pendingState = null;
     let stateTimer = null;
@@ -147,6 +163,8 @@
     }
 
     let lastActivePatchKey = '';
+    let hostSyncTimer = null;
+    let hostFadeOut = false;
 
     function activePatchKey () {
         const g = activePatchGenome();
@@ -156,10 +174,52 @@
             + '|' + (S.vaultEditSlot === null ? -1 : S.vaultEditSlot);
     }
 
+    // Un changement de patch peut recharger l'impulsion de reverb ou changer
+    // un FX : on baisse le master pendant ~8 ms, on applique, puis on remonte.
+    // Cela masque le clic même si une queue de reverb est encore audible.
+    function cancelFadedHostSync () {
+        if (hostSyncTimer) {
+            clearTimeout(hostSyncTimer);
+            hostSyncTimer = null;
+        }
+        if (hostFadeOut) {
+            N.send('masterFade', { target: 1, seconds: 0.006 });
+            hostFadeOut = false;
+        }
+    }
+
+    function scheduleFadedHostSync (genome = null) {
+        if (hostSyncTimer) return;
+        hostFadeOut = true;
+        N.send('masterFade', { target: 0, seconds: 0.008 });
+        hostSyncTimer = setTimeout(() => {
+            hostSyncTimer = null;
+            try {
+                lastActivePatchKey = activePatchKey();
+                const g = genome || activePatchGenome();
+                if (g) window.updateMasterFxParams(g, true);
+                sendPerformance();
+            } finally {
+                N.send('masterFade', { target: 1, seconds: 0.012 });
+                hostFadeOut = false;
+            }
+        }, 14);
+    }
+
     function syncActivePatchToHost (force = false, genome = null) {
         if (!loaded) return;
         const key = activePatchKey();
         if (!force && key === lastActivePatchKey) return;
+        if (!force) {
+            const audioActive = S.activeVoices.size > 0 || S.releasingVoices.size > 0
+                             || lastTelemetryPeak > .0015;
+            if (audioActive) {
+                scheduleFadedHostSync(genome);
+                return;
+            }
+            // Silence : application immédiate, aucun fondu nécessaire.
+        }
+        cancelFadedHostSync();
         lastActivePatchKey = key;
         const g = genome || activePatchGenome();
         if (g) window.updateMasterFxParams(g, true);
@@ -359,8 +419,20 @@
         const active = editedPatchGenome();
         const isActivePatch = !!(g && active
             && (g === active || (g.name || '') === (active.name || '')));
-        if (isActivePatch) syncActivePatchToHost(true, g);
-        updateMasterFxParams(g, false);
+        // Ne resynchronise l'état complet (performance + master + paramètres
+        // hôte) que lorsque le patch actif change. Avant, `force = true`
+        // reconstruisait et renvoyait les 13 specs de performance à chaque
+        // note : sur un glissando, cela faisait grimper le CPU du processus.
+        if (isActivePatch && activePatchKey() !== lastActivePatchKey)
+            syncActivePatchToHost(true, g);
+
+        // Le master FX ne dépend que du patch joué : on ne le renvoie pas à
+        // chaque note du même patch.
+        const patchKey = voicePatchKey(g);
+        if (patchKey !== lastVoiceMasterKey) {
+            updateMasterFxParams(g, false);
+            lastVoiceMasterKey = patchKey;
+        }
 
         if (S.activeVoices.has(key)) window.stopPolyVoice(key, true);
         while (S.activeVoices.size >= MAX_POLY) {
@@ -530,6 +602,7 @@
     // ---------------------------------------------------------------------
     N.on('telemetry', (t) => {
         telemetry = t || telemetry;
+        lastTelemetryPeak = Math.max(Number(telemetry.peakL) || 0, Number(telemetry.peakR) || 0);
         if (Array.isArray(telemetry.rand1)) fxProxy.modLfoRand.__randValues = telemetry.rand1;
         if (Array.isArray(telemetry.rand2)) fxProxy.modLfo2Rand.__randValues = telemetry.rand2;
         fxProxy.modLfo.__visualPhase = telemetry.lfo1Phase || 0;
@@ -888,7 +961,7 @@
             const result = originalSetVaultCurrentInstrument.apply(this, arguments);
             if (loaded && Number.isInteger(slot)) {
                 N.send('instrumentSlot', { slot });
-                syncActivePatchToHost(true);
+                syncActivePatchToHost(false);
             }
             return result;
         };
@@ -967,7 +1040,7 @@
     if (typeof originalOpenSynthEditor === 'function') {
         window.openSynthEditor = function () {
             const result = originalOpenSynthEditor.apply(this, arguments);
-            if (loaded) { sendTemplate(); syncActivePatchToHost(true); markDirty(); }
+            if (loaded) { sendTemplate(); syncActivePatchToHost(false); markDirty(); }
             return result;
         };
     }
@@ -988,7 +1061,7 @@
     if (typeof originalSetVaultPlayMode === 'function') {
         window.setVaultPlayMode = function () {
             const result = originalSetVaultPlayMode.apply(this, arguments);
-            if (loaded && !applyingState) syncActivePatchToHost(true);
+            if (loaded && !applyingState) syncActivePatchToHost(false);
             return result;
         };
     }
@@ -999,7 +1072,7 @@
     if (typeof originalPlayPad === 'function') {
         window.playPad = function () {
             const result = originalPlayPad.apply(this, arguments);
-            if (loaded && !applyingState) syncActivePatchToHost(true);
+            if (loaded && !applyingState) syncActivePatchToHost(false);
             return result;
         };
     }

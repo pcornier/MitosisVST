@@ -542,6 +542,12 @@ void MitosisAudioProcessorEditor::handleBridgeEvent (const juce::var& payload)
         engine.panic();
         return;
     }
+    if (op == "masterFade")
+    {
+        engine.setMasterFade (getFloat (payload, "target", 1.0f),
+                              getFloat (payload, "seconds", 0.008f));
+        return;
+    }
     if (op == "master")
     {
         const auto master = mitosis::SpecParser::master (payload);

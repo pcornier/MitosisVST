@@ -75,20 +75,21 @@ void Voice::start (const VoiceSpec& s, int midiNote, float velocity,
             stringLine.write (lp);
         }
     }
-    subFreq = baseFreq * std::pow (2.0, (double) spec.sub.octave);
+    subFreq = baseFreq * std::exp2 ((double) spec.sub.octave);
 
     tableA = wtA ? wtA : tableA;
     tableB = wtB ? wtB : tableB;
     if (! tableA) { static auto fallback = [] { WavetableBank b; return b.getDefault(); }(); tableA = fallback; }
     if (! tableB) tableB = tableA;
 
-    for (auto& u : uniA) { u.phase = 0.0; u.detuneCents = 0.0f; }
+    for (auto& u : uniA) { u.phase = 0.0; u.detuneCents = 0.0f; u.detuneRatio = 1.0; }
     const int unis = spec.osc1.type == OscType::String
         ? 1 : std::max (1, std::min (5, spec.osc1.unison));
     for (int u = 0; u < unis; ++u)
     {
         const float offsetNorm = unis == 1 ? 0.0f : ((float) u / (float) (unis - 1)) * 2.0f - 1.0f;
         uniA[(size_t) u].detuneCents = offsetNorm * spec.osc1.detune;
+        uniA[(size_t) u].detuneRatio = std::exp2 ((double) uniA[(size_t) u].detuneCents / 1200.0);
         // Spread the unison voices across the stereo field (equal power, with
         // the centre voice at unity in both channels).
         const float pan = offsetNorm * 0.85f;
@@ -96,12 +97,13 @@ void Voice::start (const VoiceSpec& s, int midiNote, float velocity,
         uniA[(size_t) u].panL = std::cos (ang) * 1.41421356f;
         uniA[(size_t) u].panR = std::sin (ang) * 1.41421356f;
     }
-    for (auto& u : uniB) { u.phase = 0.0; u.detuneCents = 0.0f; u.panL = u.panR = 1.0f; }
+    for (auto& u : uniB) { u.phase = 0.0; u.detuneCents = 0.0f; u.detuneRatio = 1.0; u.panL = u.panR = 1.0f; }
     unisB = std::max (1, std::min (5, spec.osc2.unison));
     for (int u = 0; u < unisB; ++u)
     {
         const float offsetNorm = unisB == 1 ? 0.0f : ((float) u / (float) (unisB - 1)) * 2.0f - 1.0f;
         uniB[(size_t) u].detuneCents = offsetNorm * spec.osc2.detune;
+        uniB[(size_t) u].detuneRatio = std::exp2 ((double) uniB[(size_t) u].detuneCents / 1200.0);
         const float pan = offsetNorm * 0.85f;
         const float ang = (pan + 1.0f) * (float) kPi * 0.25f;
         uniB[(size_t) u].panL = std::cos (ang) * 1.41421356f;
@@ -137,6 +139,15 @@ void Voice::start (const VoiceSpec& s, int midiNote, float velocity,
     // N.DEC = 0 : pas de décroissance, le bruit reste tenu.
     noiseDecayTime = std::max (0.0, (double) spec.noise.decay);
     noiseEnvGain = 1.0f;
+    // Décroissance du bruit par récurrence : plus de pow() par échantillon.
+    noiseDecayValue = 1.0f;
+    noiseDecayStep = 1.0f;
+    if (noiseDecayTime > 0.0)
+    {
+        const double ratio = 0.0001 / std::max (0.0001f, envNoiseGain);
+        const double rate = std::log (ratio) / noiseDecayTime;
+        noiseDecayStep = (float) std::exp (rate / sr);
+    }
 
     // True phase-modulation index (radians), independent of pitch/level.
     fmEnvGain = std::max (0.0f, spec.fmAmount * 12.0f);
@@ -255,7 +266,7 @@ void Voice::retune (int newMidi, float glide)
         currentMidiFloat = (float) targetMidi;
         baseFreq = midiToHz ((double) currentMidi + spec.osc1.octave * 12.0);
         osc2Freq = midiToHz ((double) currentMidi + spec.osc2.octave * 12.0 + spec.osc2.semi);
-        subFreq = baseFreq * std::pow (2.0, (double) spec.sub.octave);
+        subFreq = baseFreq * std::exp2 ((double) spec.sub.octave);
     }
 }
 
@@ -284,7 +295,7 @@ void Voice::updateNoteState (double glideStep)
     }
     baseFreq = midiToHz ((double) currentMidiFloat + spec.osc1.octave * 12.0);
     osc2Freq = midiToHz ((double) currentMidiFloat + spec.osc2.octave * 12.0 + spec.osc2.semi);
-    subFreq = baseFreq * std::pow (2.0, (double) spec.sub.octave);
+    subFreq = baseFreq * std::exp2 ((double) spec.sub.octave);
 }
 
 float Voice::polyBlep (double t, double dt) const noexcept
@@ -327,8 +338,12 @@ float Voice::oscSample (int type, double phase, double dt) const noexcept
             s -= polyBlep (p < 0.5 ? p + 0.5 : p - 0.5, dt);
             return s;
         }
-        case 3: // triangle
-            return (float) ((2.0 / kPi) * std::asin (std::sin (2.0 * kPi * p)));
+        case 3: // triangle (évite asin(sin()) par échantillon)
+        {
+            const double t = p * 4.0;
+            const double y = t < 1.0 ? t : (t < 3.0 ? 2.0 - t : t - 4.0);
+            return (float) y;
+        }
         default: // sine
             return (float) std::sin (2.0 * kPi * p);
     }
@@ -341,8 +356,24 @@ float Voice::wavetableSample (const Wavetable& wt, double phase, float posA, flo
     const int i0 = (int) exact;
     const int i1 = std::min (wt.frameCount - 1, i0 + 1);
     const float mix = exact - (float) i0;
-    const float a = wt.sample (wt.frame (i0), (float) (phase - std::floor (phase)));
-    const float b = wt.sample (wt.frame (i1), (float) (phase - std::floor (phase)));
+
+    // Une seule conversion phase -> index pour les deux frames : évite deux
+    // floor/modulo et deux recherches de frame par oscillateur et par sample.
+    const float ph = (float) (phase - std::floor (phase));
+    const float x = ph * (float) wt.frameSize;
+    const int raw = (int) x;
+    const float frac = x - (float) raw;
+    int idx;
+    if ((wt.frameSize & (wt.frameSize - 1)) == 0)
+        idx = raw & (wt.frameSize - 1);
+    else
+        idx = ((raw % wt.frameSize) + wt.frameSize) % wt.frameSize;
+    const int idx1 = (idx + 1) % wt.frameSize;
+
+    const float* f0 = wt.frame (i0);
+    const float* f1 = wt.frame (i1);
+    const float a = f0[idx] + (f0[idx1] - f0[idx]) * frac;
+    const float b = f1[idx] + (f1[idx1] - f1[idx]) * frac;
     return a + (b - a) * mix;
 }
 
@@ -393,19 +424,6 @@ void Voice::rebuildActiveModSlots()
     }
 }
 
-float Voice::modValue (int dest, const std::array<float, 6>& src) const
-{
-    float total = 0.0f;
-    for (int i = 0; i < activeModSlotCount; ++i)
-    {
-        const auto& slot = activeModSlots[(size_t) i];
-        if (slot.dst != dest) continue;
-        const float v = src[(size_t) std::max (0, std::min (5, slot.src))];
-        total += slot.amount * (slot.offset + v);
-    }
-    return total;
-}
-
 void Voice::updateFilterCoefficients (Biquad& f, FilterType type, float cutoff, float res, float gainDb)
 {
     Biquad::Type bt = Biquad::Lowpass;
@@ -450,8 +468,8 @@ void Voice::render (juce::AudioBuffer<float>& bus, int startSample, int numSampl
     const int maskB = filterBActive ? rawMaskB : 0;
     const bool bitA = (maskA & 1) != 0, bitB = (maskA & 2) != 0, bitSub = (maskA & 4) != 0, bitNoise = (maskA & 8) != 0;
     const bool bitBA = (maskB & 1) != 0, bitBB = (maskB & 2) != 0, bitBSub = (maskB & 4) != 0, bitBNoise = (maskB & 8) != 0;
-    const float ktA = std::pow (2.0f, ((currentMidiFloat - 60.0f) / 12.0f) * spec.filterA.keytrack);
-    const float ktB = std::pow (2.0f, ((currentMidiFloat - 60.0f) / 12.0f) * spec.filterB.keytrack);
+    const float ktA = std::exp2 (((currentMidiFloat - 60.0f) / 12.0f) * spec.filterA.keytrack);
+    const float ktB = std::exp2 (((currentMidiFloat - 60.0f) / 12.0f) * spec.filterB.keytrack);
     const float baseCutA = clampf (spec.filterA.cutoff * ktA, 20.0f, 20000.0f);
     const float baseCutB = clampf (spec.filterB.cutoff * ktB, 20.0f, 20000.0f);
 
@@ -464,14 +482,30 @@ void Voice::render (juce::AudioBuffer<float>& bus, int startSample, int numSampl
         const float env3 = env3Env.advance (dt);
         const std::array<float, 6> src { envA, envB, env2, env3, lfo1[i], lfo2[i] };
 
-        const float modPitch = modValue (DstPitch, src) * 2400.0f + pitchBendCents;
-        const float modOsc1 = modPitch + modValue (DstOsc1Octave, src) * 1200.0f
-                                     + modValue (DstOsc1Detune, src) * 200.0f;
-        const float modOsc2 = modPitch + modValue (DstOsc2Octave, src) * 1200.0f
-                                     + modValue (DstOsc2Semi, src) * 1200.0f;
+        // Matrice de modulation en un seul passage : on accumule les 6 slots
+        // actifs une fois par échantillon, au lieu de reparcourir la liste
+        // pour chaque destination.
+        std::array<float, (size_t) DstCount> mods {};
+        for (int mi = 0; mi < activeModSlotCount; ++mi)
+        {
+            const auto& slot = activeModSlots[(size_t) mi];
+            if (slot.dst <= DstNone || slot.dst >= DstCount) continue;
+            const float srcValue = src[(size_t) std::max (0, std::min (5, slot.src))];
+            mods[(size_t) slot.dst] += slot.amount * (slot.offset + srcValue);
+        }
+        auto mv = [&] (int dest) -> float
+        {
+            return (dest > DstNone && dest < DstCount) ? mods[(size_t) dest] : 0.0f;
+        };
 
-        const double f1 = baseFreq * std::pow (2.0, modOsc1 / 1200.0);
-        const double f2 = osc2Freq * std::pow (2.0, modOsc2 / 1200.0);
+        const float modPitch = mv (DstPitch) * 2400.0f + pitchBendCents;
+        const float modOsc1 = modPitch + mv (DstOsc1Octave) * 1200.0f
+                                     + mv (DstOsc1Detune) * 200.0f;
+        const float modOsc2 = modPitch + mv (DstOsc2Octave) * 1200.0f
+                                     + mv (DstOsc2Semi) * 1200.0f;
+
+        const double f1 = baseFreq * std::exp2 (modOsc1 / 1200.0);
+        const double f2 = osc2Freq * std::exp2 (modOsc2 / 1200.0);
 
         float stringSample = 0.0f;
         if (stringActive)
@@ -492,12 +526,12 @@ void Voice::render (juce::AudioBuffer<float>& bus, int startSample, int numSampl
         // phase. fmAmount is a dimensionless PM index (radians); the index
         // decays with modEnv and DstFmAmount can add to it.
         float fmIndex = 0.0f;
-        if (fmEnvGain > 0.001f || std::abs (modValue (DstFmAmount, src)) > 0.001f)
+        if (fmEnvGain > 0.001f || std::abs (mv (DstFmAmount)) > 0.001f)
         {
             fmDecayPos += (double) dt;
             const float u = clampf ((float) (fmDecayPos / std::max (0.001f, fmDecayTime)), 0.0f, 1.0f);
             const float decay = std::exp (-4.0f * u);
-            fmIndex = fmEnvGain * decay + modValue (DstFmAmount, src) * 12.0f;
+            fmIndex = fmEnvGain * decay + mv (DstFmAmount) * 12.0f;
         }
 
         // OSC B: full unison bank. The raw sum is the PM source; the audio
@@ -505,12 +539,12 @@ void Voice::render (juce::AudioBuffer<float>& bus, int startSample, int numSampl
         float modL = 0.0f, modR = 0.0f;
         if (spec.osc2.type != OscType::Off)
         {
-            const float wtTargetB = clampf (spec.osc2.wtPos + modValue (DstOsc2WtPos, src), 0.0f, 1.0f);
+            const float wtTargetB = clampf (spec.osc2.wtPos + mv (DstOsc2WtPos), 0.0f, 1.0f);
             wtPosSmoothB += (wtTargetB - wtPosSmoothB) * wtPosCoeff;
             for (int u = 0; u < unisB; ++u)
             {
                 auto& osc = uniB[(size_t) u];
-                const double f = f2 * std::pow (2.0, osc.detuneCents / 1200.0);
+                const double f = f2 * osc.detuneRatio;
                 const double d = f / sr;
                 const double p = osc.phase;
                 float s = 0.0f;
@@ -534,22 +568,22 @@ void Voice::render (juce::AudioBuffer<float>& bus, int startSample, int numSampl
         }
         const float modSignal = clampf (0.5f * (modL + modR) / std::sqrt ((float) unisB), -1.0f, 1.0f);
 
-        const float warpB = clampf (spec.osc2.warp + modValue (DstOsc2Warp, src), 0.0f, 1.0f);
-        const float osc2Gain = (osc2Level + modValue (DstOsc2Level, src) * 0.8f)
+        const float warpB = clampf (spec.osc2.warp + mv (DstOsc2Warp), 0.0f, 1.0f);
+        const float osc2Gain = (osc2Level + mv (DstOsc2Level) * 0.8f)
                              / std::sqrt ((float) unisB);
-        const float envBGain = envB + modValue (DstOsc2AmpSustain, src) * 0.5f;
+        const float envBGain = envB + mv (DstOsc2AmpSustain) * 0.5f;
         const float osc2L = wavefold (modL * osc2Gain, warpB) * envBGain;
         const float osc2R = wavefold (modR * osc2Gain, warpB) * envBGain;
 
         // OSC A with unison (stereo-spread).
         float oscAL = 0.0f, oscAR = 0.0f;
-        const float warpA = clampf (spec.osc1.warp + modValue (DstOsc1Warp, src), 0.0f, 1.0f);
-        const float wtTargetA = clampf (spec.osc1.wtPos + modValue (DstOsc1WtPos, src), 0.0f, 1.0f);
+        const float warpA = clampf (spec.osc1.warp + mv (DstOsc1Warp), 0.0f, 1.0f);
+        const float wtTargetA = clampf (spec.osc1.wtPos + mv (DstOsc1WtPos), 0.0f, 1.0f);
         wtPosSmoothA += (wtTargetA - wtPosSmoothA) * wtPosCoeff;
         for (int u = 0; u < unis; ++u)
         {
             auto& osc = uniA[(size_t) u];
-            const double f = f1 * std::pow (2.0, osc.detuneCents / 1200.0);
+            const double f = f1 * osc.detuneRatio;
             const double d = f / sr;
             double p = osc.phase + (double) fmIndex * (double) modSignal;
             p -= std::floor (p);
@@ -571,7 +605,7 @@ void Voice::render (juce::AudioBuffer<float>& bus, int startSample, int numSampl
             oscAL += s * osc.panL;
             oscAR += s * osc.panR;
         }
-        const float osc1MixGain = osc1Level + modValue (DstOsc1Level, src) * 0.8f;
+        const float osc1MixGain = osc1Level + mv (DstOsc1Level) * 0.8f;
         if (spec.osc1.type == OscType::String)
         {
             oscAL = stringSample;
@@ -581,34 +615,35 @@ void Voice::render (juce::AudioBuffer<float>& bus, int startSample, int numSampl
         // the carrier (1 + am*B); ring crossfades to A*B (carrier suppressed).
         const float amGain = 1.0f + clampf (spec.amAmount, 0.0f, 1.0f) * modSignal;
         const float ringGain = 1.0f - clampf (spec.ringAmount, 0.0f, 1.0f) * (1.0f - modSignal);
-        const float envAGain = envA + modValue (DstAmpSustain, src) * 0.5f;
+        const float envAGain = envA + mv (DstAmpSustain) * 0.5f;
         oscAL = wavefold (oscAL * osc1MixGain, warpA) * amGain * ringGain * envAGain;
         oscAR = wavefold (oscAR * osc1MixGain, warpA) * amGain * ringGain * envAGain;
 
         // Sub oscillator.
         float subOut = 0.0f;
-        if (subLevel > 0.0001f || std::abs (modValue (DstSubLevel, src)) > 0.001f)
+        if (subLevel > 0.0001f || std::abs (mv (DstSubLevel)) > 0.001f)
         {
-            const double f = subFreq * std::pow (2.0, modPitch / 1200.0);
+            const double f = subFreq * std::exp2 (modPitch / 1200.0);
             const double d = f / sr;
             subOut = subSample (spec.sub.type, subPhase, d)
-                   * (subLevel + modValue (DstSubLevel, src) * 0.7f) * envA;
+                   * (subLevel + mv (DstSubLevel) * 0.7f) * envA;
             subPhase += d;
             subPhase -= std::floor (subPhase);
         }
 
         // Noise / transient layer.
         float noiseOut = 0.0f;
-        const float noiseMod = modValue (DstNoiseLevel, src);
+        const float noiseMod = mv (DstNoiseLevel);
         if (spec.noise.level > 0.0001f || std::abs (noiseMod) > 0.001f)
         {
-            const float decay = noiseDecayTime <= 0.0
-                ? 1.0f
-                : (noiseDecayPos < noiseDecayTime
-                    ? std::pow (0.0001f / std::max (0.0001f, envNoiseGain),
-                                (float) (noiseDecayPos / noiseDecayTime))
-                    : 0.0001f);
-            noiseDecayPos += (double) dt;
+            float decay = 1.0f;
+            if (noiseDecayTime > 0.0)
+            {
+                decay = noiseDecayPos < noiseDecayTime ? noiseDecayValue : 0.0001f;
+                noiseDecayPos += (double) dt;
+                if (noiseDecayPos < noiseDecayTime)
+                    noiseDecayValue = std::max (0.0001f, noiseDecayValue * noiseDecayStep);
+            }
             float n = noiseSample();
             // Capture du bruit brut (avant bandpass) pour l'affichage : la
             // couleur (white/pink/brown) est ainsi fidèle, sans le ring du filtre.
@@ -618,7 +653,7 @@ void Voice::render (juce::AudioBuffer<float>& bus, int startSample, int numSampl
                 noiseTelPos = (noiseTelPos + 1) % kNoiseTelemetrySamples;
                 if (noiseTelFilled < kNoiseTelemetrySamples) ++noiseTelFilled;
             }
-            const float cutoff = clampf (spec.noise.freq + modValue (DstNoiseFreq, src) * 6000.0f, 120.0f, 12000.0f);
+            const float cutoff = clampf (spec.noise.freq + mv (DstNoiseFreq) * 6000.0f, 120.0f, 12000.0f);
             if ((coeffCounter & 31) == 0)
                 noiseBandpass.setCoefficients (Biquad::Bandpass, cutoff, 0.9, 0.0, sr);
             n = noiseBandpass.process (n);
@@ -649,8 +684,8 @@ void Voice::render (juce::AudioBuffer<float>& bus, int startSample, int numSampl
         {
             if (filterAActive)
             {
-                const float cutMod = modValue (DstFilterCutoff, src);
-                const float resMod = std::max (0.0f, modValue (DstFilterRes, src)) * 6.0f;
+                const float cutMod = mv (DstFilterCutoff);
+                const float resMod = std::max (0.0f, mv (DstFilterRes)) * 6.0f;
                 const float cut = clampf (baseCutA + cutMod * 8500.0f, 20.0f, 20000.0f);
                 const float res = clampf (spec.filterA.res + resMod, 0.4f, 24.0f);
                 if (std::abs (cut - lastCutoffA) > 0.5f || std::abs (res - lastResA) > 0.01f || lastCutoffA < 0.0f)
@@ -671,8 +706,8 @@ void Voice::render (juce::AudioBuffer<float>& bus, int startSample, int numSampl
             }
             if (filterBActive)
             {
-                const float cutMod = modValue (DstFilter2Cutoff, src);
-                const float resMod = std::max (0.0f, modValue (DstFilter2Res, src)) * 6.0f;
+                const float cutMod = mv (DstFilter2Cutoff);
+                const float resMod = std::max (0.0f, mv (DstFilter2Res)) * 6.0f;
                 const float cut = clampf (baseCutB + cutMod * 8500.0f, 20.0f, 20000.0f);
                 const float res = clampf (spec.filterB.res + resMod, 0.4f, 24.0f);
                 if (std::abs (cut - lastCutoffB) > 0.5f || std::abs (res - lastResB) > 0.01f || lastCutoffB < 0.0f)
@@ -708,7 +743,7 @@ void Voice::render (juce::AudioBuffer<float>& bus, int startSample, int numSampl
             }
             if (fs.type == FilterType::CombPlus || fs.type == FilterType::CombMinus)
             {
-                const float modCut = modValue (dstCut, src);
+                const float modCut = mv (dstCut);
                 const float delaySec = clampf (1.0f / std::max (20.0f, baseCut)
                                              + modCut * (0.7f / std::max (20.0f, baseCut)),
                                              0.00005f, 0.05f);
@@ -794,7 +829,7 @@ void Voice::render (juce::AudioBuffer<float>& bus, int startSample, int numSampl
             if (ch == 0) filteredL = filtered; else filteredR = filtered;
         }
 
-        const float gain = voiceGain + modValue (DstAmpLevel, src) * 0.6f;
+        const float gain = voiceGain + mv (DstAmpLevel) * 0.6f;
         float sampleL = (filteredL + dryL) * gain;
         float sampleR = (filteredR + dryR) * gain;
         if (! std::isfinite (sampleL) || ! std::isfinite (sampleR))

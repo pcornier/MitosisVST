@@ -209,6 +209,14 @@ void SynthEngine::setMasterSpec (const MasterSpec& spec)
     pushEvent (std::move (e));
 }
 
+void SynthEngine::setMasterFade (float target, float seconds)
+{
+    masterFadeTarget.store (juce::jlimit (0.0f, 1.0f, target), std::memory_order_relaxed);
+    const float t = std::max (0.001f, seconds);
+    const float coeff = 1.0f - std::exp (-1.0f / (t * (float) sr));
+    masterFadeCoeff.store (coeff, std::memory_order_relaxed);
+}
+
 void SynthEngine::setTemplate (const VoiceSpec& spec)
 {
     Event e;
@@ -690,6 +698,28 @@ void SynthEngine::renderInternal (juce::AudioBuffer<float>& buffer, const Master
 
     masterFx.process (buffer, currentMaster, gEnvABuf.data(), gEnvBBuf.data(),
                       gEnv2Buf.data(), gEnv3Buf.data(), lfo1Buf.data(), lfo2Buf.data());
+
+    // Fondu maître court : les changements de master FX / paramètres hôte
+    // surviennent pendant que le gain est à zéro, sans clic audible.
+    const float fadeTarget = masterFadeTarget.load (std::memory_order_relaxed);
+    if (fadeTarget < 0.999f || masterFadeGain < 0.999f)
+    {
+        const float coeff = masterFadeCoeff.load (std::memory_order_relaxed);
+        const int channels = std::min (2, buffer.getNumChannels());
+        if (channels > 0)
+        {
+            auto* l = buffer.getWritePointer (0);
+            auto* r = channels > 1 ? buffer.getWritePointer (1) : l;
+            for (int i = 0; i < n; ++i)
+            {
+                masterFadeGain += (fadeTarget - masterFadeGain) * coeff;
+                l[i] *= masterFadeGain;
+                if (r != l) r[i] *= masterFadeGain;
+            }
+            if (fadeTarget > 0.999f && masterFadeGain > 0.999f)
+                masterFadeGain = 1.0f;
+        }
+    }
 
     for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
     {

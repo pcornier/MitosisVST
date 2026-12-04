@@ -29,6 +29,7 @@ public:
     void glideFrom (int voiceId, int fromMidi, float glideSeconds);
     void panic();
     void setMasterSpec (const MasterSpec& spec);
+    void setMasterFade (float target, float seconds);
     void setPitchBend (float norm, float rangeSemitones, bool exponential);
     void setLiveWtPos (int role, float value);
     void addWavetable (const std::string& name, int frameSize, int frameCount,
@@ -178,6 +179,10 @@ private:
     MasterFx masterFx;
     MasterSpec currentMaster;
     LfoSpec lfo1Spec, lfo2Spec;
+    // Fondu court autour des changements de patch (évite les clics de FX).
+    std::atomic<float> masterFadeTarget { 1.0f };
+    std::atomic<float> masterFadeCoeff { 0.01f };
+    float masterFadeGain = 1.0f;
 
     juce::SpinLock eventLock;
     std::vector<Event> pendingEvents, incomingEvents;
