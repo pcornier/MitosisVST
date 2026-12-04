@@ -129,10 +129,11 @@ private:
     float lastReverbSize = -1.0f;
     float reverbMixSmooth = 0.18f;
     float reverbMixSmoothCoeff = 0.001f;
-    // Stereo widener (Serum-style): short cross-fed delays with different
-    // lengths. The added component is side-only, so the mono sum is untouched
-    // (unlike independent-noise reverb tails, which cancel/crackle on BT).
-    DelayLine widthDelayL, widthDelayR;
+    // Stereo widener: mid/side for width <= 1, then a true Haas tap
+    // (right channel delayed + lowpassed, no feedback) for width > 1.
+    DelayLine haasDelay;
+    Biquad haasLpf;
+    Smooth widthSmooth, haasSmooth;
     // Mono bass (M/S): low frequencies must be centred for lossy links,
     // earbud DSPs and club/PA compatibility.
     Biquad sideBassLpf;

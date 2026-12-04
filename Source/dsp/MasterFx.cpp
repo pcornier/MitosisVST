@@ -22,8 +22,12 @@ void MasterFx::prepare (double sampleRate, int maxBlockSize)
     }
     delayL.prepare ((int) std::ceil (6.5 * sr) + 8);
     delayR.prepare ((int) std::ceil (6.5 * sr) + 8);
-    widthDelayL.prepare ((int) std::ceil (0.05 * sr) + 8);
-    widthDelayR.prepare ((int) std::ceil (0.05 * sr) + 8);
+    haasDelay.prepare ((int) std::ceil (0.05 * sr) + 8);
+    haasLpf.setCoefficients (Biquad::Lowpass, 7000.0, 0.707, 0.0, sr);
+    widthSmooth.setTime (sr, 0.02);
+    widthSmooth.snap (1.0f);
+    haasSmooth.setTime (sr, 0.02);
+    haasSmooth.snap (0.0f);
     delayTimeSmooth.setTime (sr, 0.03);
     delayFeedbackSmooth.setTime (sr, 0.02);
     delayMixSmooth.setTime (sr, 0.02);
@@ -95,7 +99,10 @@ void MasterFx::reset()
         for (auto& ps : phaseStages[ch]) ps.reset();
     }
     delayL.clear(); delayR.clear();
-    widthDelayL.clear(); widthDelayR.clear();
+    haasDelay.clear();
+    haasLpf.reset();
+    widthSmooth.snap (1.0f);
+    haasSmooth.snap (0.0f);
     delayToneL.reset(); delayToneR.reset(); delayDcL.reset(); delayDcR.reset();
     sideBassLpf.reset();
     comp.reset(); limiter.reset();
@@ -685,33 +692,31 @@ void MasterFx::processWidth (juce::AudioBuffer<float>& buffer, const MasterSpec&
 {
     if (! spec.width.enabled) return;
     if (buffer.getNumChannels() < 2) return;
+
     const float width = clampf (spec.width.amount, 0.0f, 2.0f);
+    widthSmooth.set (std::min (width, 1.0f));
+    haasSmooth.set (std::max (0.0f, width - 1.0f));
+
     auto* l = buffer.getWritePointer (0);
     auto* r = buffer.getWritePointer (1);
     const int n = buffer.getNumSamples();
-    const float extra = std::max (0.0f, width - 1.0f);
-    const float readL = 0.011f * (float) sr;
-    const float readR = 0.017f * (float) sr;
+    const float delaySamples = 0.012f * (float) sr;
+
     for (int i = 0; i < n; ++i)
     {
+        const float w = widthSmooth.next();
+        const float h = haasSmooth.next();
         const float m = (l[i] + r[i]) * 0.5f;
         const float s = (l[i] - r[i]) * 0.5f;
-        float outL = m + std::min (width, 1.0f) * s;
-        float outR = m - std::min (width, 1.0f) * s;
+        float outL = m + w * s;
+        float outR = m - w * s;
 
-        // Cross-fed short stereo delay. Different L/R lengths make the delay
-        // output itself stereo for a mono input; the added term is purely
-        // side (outL += side, outR -= side), so the mono sum is unchanged.
-        const float dl = widthDelayL.read (readL);
-        const float dr = widthDelayR.read (readR);
-        widthDelayL.write (outL + dr * 0.25f);
-        widthDelayR.write (outR + dl * 0.25f);
-        if (extra > 0.0f)
-        {
-            const float side = (dr - dl) * extra * 0.6f;
-            outL += side;
-            outR -= side;
-        }
+        // True Haas: delay only the right channel, no feedback, lowpassed to
+        // avoid the metallic comb resonance of the old cross-fed widener.
+        haasDelay.write (outR);
+        const float delayed = haasLpf.process (haasDelay.read (delaySamples));
+        if (h > 0.0001f)
+            outR = outR * (1.0f - h) + delayed * h;
 
         l[i] = outL;
         r[i] = outR;
