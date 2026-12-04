@@ -136,7 +136,8 @@ MitosisAudioProcessorEditor::MitosisAudioProcessorEditor (MitosisAudioProcessor&
     browser = std::make_unique<juce::WebBrowserComponent> (options);
     addAndMakeVisible (*browser);
     browser->goToURL (juce::WebBrowserComponent::getResourceProviderRoot()
-                      + "?v=" + juce::String (juce::Time::getMillisecondCounter()));
+                      + "?v=" + juce::String (juce::Time::getMillisecondCounter())
+                      + "&instance=" + processor.getInstanceId());
     browser->setBounds (getLocalBounds());
 
     startTimerHz (120);

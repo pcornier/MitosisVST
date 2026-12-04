@@ -46,6 +46,9 @@ public:
     void setUiState (const juce::String& json);
     juce::String getUiState() const;
     juce::String getUiStateForEditor() const;
+    // Unique per plugin instance: used to namespace the WebView localStorage.
+    // The standalone keeps a stable id so its vault survives relaunches.
+    juce::String getInstanceId() const;
     int getStateVersion() const noexcept { return stateVersion.load(); }
     // Incrémenté quand les paramètres patch/master sont synchronisés depuis un
     // patch (et non par l'automation de l'hôte). L'éditeur s'en sert pour ne
@@ -103,6 +106,7 @@ private:
     std::atomic<float>* instrumentSlotParam = nullptr;
 
     mutable juce::CriticalSection stateLock;
+    mutable juce::String instanceId;
     juce::String uiState;
     std::atomic<int> stateVersion { 0 };
     std::atomic<int> patchSyncVersion { 0 };

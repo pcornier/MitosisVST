@@ -1391,7 +1391,15 @@ let population = [];
    alter what the vault plays. */
 const VAULT_NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const VAULT_CAPACITY = VAULT_NOTE_NAMES.length;
-const VAULT_STORAGE_KEY = 'mitosis.vault.v1';
+// Chaque instance de plugin a son propre localStorage. Sans ce préfixe, deux
+// instances dans le même DAW partagent le vault, les kits et les séquences.
+const MITOSIS_INSTANCE_ID = (() => {
+    try {
+        const id = new URLSearchParams(window.location.search).get('instance');
+        return id && /^[A-Za-z0-9-]+$/.test(id) ? id : 'default';
+    } catch (e) { return 'default'; }
+})();
+const VAULT_STORAGE_KEY = `mitosis.${MITOSIS_INSTANCE_ID}.vault.v1`;
 let vaultEntries = new Array(VAULT_CAPACITY).fill(null); // { genome }
 let vaultPlayMode = 'breeder'; // instrument | kit | breeder
 let vaultSelectedSlot = null;
@@ -8856,7 +8864,7 @@ const ARP_AUTO_PATTERNS = [
     { id: 'updown', label: 'UP/DN' },
     { id: 'random', label: 'RND' }
 ];
-const ARP_SEQ_STORAGE_KEY = 'mitosis.arpseq.v1';
+const ARP_SEQ_STORAGE_KEY = `mitosis.${MITOSIS_INSTANCE_ID}.arpseq.v1`;
 const ARP_SEQ_STEPS_PER_BAR = 16;
 const ARP_SEQ_MAX_COUNT = 16;
 const ARP_SEQ_MAX_STEPS = 64;

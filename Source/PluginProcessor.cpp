@@ -188,6 +188,17 @@ void MitosisAudioProcessor::setUiState (const juce::String& json)
     uiState = json;
 }
 
+juce::String MitosisAudioProcessor::getInstanceId() const
+{
+    if (instanceId.isEmpty())
+    {
+        instanceId = (wrapperType == wrapperType_Standalone)
+            ? juce::String ("standalone")
+            : juce::Uuid().toString();
+    }
+    return instanceId;
+}
+
 juce::String MitosisAudioProcessor::getUiState() const
 {
     const juce::ScopedLock sl (stateLock);
