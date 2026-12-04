@@ -282,7 +282,8 @@ juce::String MitosisAudioProcessor::getSettingsJson() const
     if (auto* obj = settings.getDynamicObject())
     {
         obj->setProperty ("version", juce::String (MITOSIS_VERSION));
-        obj->setProperty ("buildDate", juce::String (__DATE__));
+        obj->setProperty ("company", juce::String (MITOSIS_COMPANY));
+        obj->setProperty ("buildId", juce::String (MITOSIS_BUILD_ID));
     }
     return juce::JSON::toString (settings);
 }

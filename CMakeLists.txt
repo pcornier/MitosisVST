@@ -2,6 +2,13 @@ cmake_minimum_required(VERSION 3.22)
 
 project(MitosisVST VERSION 0.1.0 LANGUAGES C CXX)
 
+# Build identifier: date only (YYYY.MM.DD). The build scripts pass the current
+# date on every configure so it never goes stale in the CMake cache.
+if(NOT DEFINED MITOSIS_BUILD_ID OR MITOSIS_BUILD_ID STREQUAL "")
+    string(TIMESTAMP _mitosis_build_date "%Y.%m.%d")
+    set(MITOSIS_BUILD_ID "${_mitosis_build_date}" CACHE STRING "Build date")
+endif()
+
 # MSVC: link the C/C++ runtime statically (/MT) so the plugin does not depend
 # on the VC++ Redistributable. This is also required for a single-file VST3.
 if(MSVC)
@@ -100,8 +107,10 @@ juce_add_binary_data(MitosisResources SOURCES
 # -----------------------------------------------------------------------------
 # Plugin
 # -----------------------------------------------------------------------------
+set(MITOSIS_COMPANY "Pierco")
+
 juce_add_plugin(Mitosis
-    COMPANY_NAME              "Mitosis Audio"
+    COMPANY_NAME              "${MITOSIS_COMPANY}"
     BUNDLE_ID                 "com.mitosisaudio.mitosis"
     PLUGIN_MANUFACTURER_CODE  Mito
     PLUGIN_CODE               Mts1
@@ -116,7 +125,9 @@ juce_add_plugin(Mitosis
     COPY_PLUGIN_AFTER_BUILD   FALSE
     PLUGIN_CATEGORY           "Instrument"
     VST3_CATEGORIES           "Instrument Synth"
-    VST3_AUTO_MANIFEST        ${MITOSIS_VST3_AUTO_MANIFEST})
+    VST3_AUTO_MANIFEST        ${MITOSIS_VST3_AUTO_MANIFEST}
+    ICON_BIG                  "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icons/MITOSIS-icon-1024.png"
+    ICON_SMALL                "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icons/MITOSIS-icon-48.png")
 
 target_compile_definitions(Mitosis PUBLIC
     JUCE_WEB_BROWSER=1
@@ -126,6 +137,8 @@ target_compile_definitions(Mitosis PUBLIC
     JUCE_STRICT_REFCOUNTEDPOINTER=1
     JUCE_VST3_EMULATE_MIDI_CC_WITH_PARAMETERS=0
     MITOSIS_VERSION="${PROJECT_VERSION}"
+    MITOSIS_BUILD_ID="${MITOSIS_BUILD_ID}"
+    MITOSIS_COMPANY="${MITOSIS_COMPANY}"
     MITOSIS_UI_DIR="${MITOSIS_UI_DIR}")
 
 target_compile_options(Mitosis PRIVATE

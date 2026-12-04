@@ -31,6 +31,7 @@ if ($IsUnc) {
 
 $Build = Join-Path $Root "build-msvc"
 $Dist  = Join-Path $Root "dist-msvc"
+$BuildId = Get-Date -Format "yyyy.MM.dd"
 
 # --- Visual Studio Build Tools ------------------------------------------------
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -107,7 +108,7 @@ if (!(Test-Path (Join-Path $wv2Inc "WebView2.h"))) { Fail "Headers WebView2 intr
 
 # --- Configure + build --------------------------------------------------------
 Write-Host "Configuration..."
-& $cmake -S $Root -B $Build -G "Visual Studio 17 2022" -A x64 -DPython3_EXECUTABLE="$python"
+& $cmake -S $Root -B $Build -G "Visual Studio 17 2022" -A x64 -DPython3_EXECUTABLE="$python" -DMITOSIS_BUILD_ID="$BuildId"
 if ($LASTEXITCODE -ne 0) { Fail "échec de la configuration CMake." }
 
 Write-Host "Compilation Release..."

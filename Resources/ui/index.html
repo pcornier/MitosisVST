@@ -1288,7 +1288,10 @@
 
             <section class="flex flex-col gap-1">
                 <span class="text-[11px] font-mono-tech uppercase tracking-wider text-cyan-300">ABOUT</span>
-                <div id="about-info" class="text-[11px] font-mono-tech text-gray-400 leading-relaxed">—</div>
+                <div class="flex items-center gap-2">
+                    <img src="logo.svg" alt="" style="height:22px;width:auto;opacity:0.9">
+                    <div id="about-info" class="text-[11px] font-mono-tech text-gray-400 leading-relaxed">—</div>
+                </div>
             </section>
         </div>
     </main>
@@ -1503,7 +1506,7 @@ const MITOSIS_INSTANCE_ID = (() => {
 const VAULT_STORAGE_KEY = `mitosis.${MITOSIS_INSTANCE_ID}.vault.v1`;
 const SETTINGS_STORAGE_KEY = 'mitosis.settings.v1';
 let appSettings = { theme: 'cyan', uiScale: 1, customCss: '', dcBlock: true };
-let settingsInfo = { version: '', buildDate: '' };
+let settingsInfo = { version: '', company: '', buildId: '' };
 let vaultEntries = new Array(VAULT_CAPACITY).fill(null); // { genome }
 let vaultPlayMode = 'breeder'; // instrument | kit | breeder
 let vaultSelectedSlot = null;
@@ -13369,8 +13372,9 @@ function renderSettingsUi() {
     const about = document.getElementById('about-info');
     if (about) {
         const v = settingsInfo.version || '—';
-        const b = settingsInfo.buildDate || '—';
-        about.textContent = `MITOSIS ${v} · built ${b}`;
+        const c = settingsInfo.company || 'Pierco';
+        const b = settingsInfo.buildId || '—';
+        about.textContent = `MITOSIS ${v} · ${c} · ${b}`;
     }
 }
 
@@ -13383,7 +13387,8 @@ function applyAppSettings(json) {
     appSettings = normalizeAppSettings(data);
     settingsInfo = {
         version: data.version || settingsInfo.version || '',
-        buildDate: data.buildDate || settingsInfo.buildDate || ''
+        company: data.company || settingsInfo.company || '',
+        buildId: data.buildId || settingsInfo.buildId || ''
     };
     applyTheme(appSettings.theme);
     applyZoom(appSettings.uiScale);

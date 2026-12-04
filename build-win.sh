@@ -10,6 +10,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_DIR="${ROOT}/build-win"
 MINGW_PREFIX="${MINGW_PREFIX:-/tmp/opencode/tools/mingw/usr}"
+MITOSIS_BUILD_ID="$(date +%Y.%m.%d)"
+
+# JUCE's Windows icon post-build calls the Windows `attrib` command. During
+# cross-compilation we only need the .ico resource; provide a no-op shim.
+mkdir -p "${BUILD_DIR}/host-tools"
+printf '#!/bin/sh\nexit 0\n' > "${BUILD_DIR}/host-tools/attrib"
+chmod +x "${BUILD_DIR}/host-tools/attrib"
+export PATH="${BUILD_DIR}/host-tools:${PATH}"
 
 CMAKE_BIN="$(command -v cmake || true)"
 if [ -z "${CMAKE_BIN}" ] && [ -x "/tmp/opencode/tools/cmake-3.29.6-linux-x86_64/bin/cmake" ]; then
@@ -53,12 +61,14 @@ fi
 env "${CONFIG_ENV[@]}" "${CMAKE_BIN}" -S "${ROOT}" -B "${BUILD_DIR}" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TOOLCHAIN_FILE="${ROOT}/Toolchain-Windows-MinGW.cmake" \
-    -DMINGW_PREFIX="${MINGW_PREFIX}" "${LAUNCHER[@]}"
+    -DMINGW_PREFIX="${MINGW_PREFIX}" \
+    -DMITOSIS_BUILD_ID="${MITOSIS_BUILD_ID}" "${LAUNCHER[@]}"
 
 "${CMAKE_BIN}" -S "${ROOT}" -B "${BUILD_DIR}" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TOOLCHAIN_FILE="${ROOT}/Toolchain-Windows-MinGW.cmake" \
-    -DMINGW_PREFIX="${MINGW_PREFIX}" "${LAUNCHER[@]}"
+    -DMINGW_PREFIX="${MINGW_PREFIX}" \
+    -DMITOSIS_BUILD_ID="${MITOSIS_BUILD_ID}" "${LAUNCHER[@]}"
 
 "${CMAKE_BIN}" --build "${BUILD_DIR}" -j"${JOBS:-8}" \
     --target Mitosis_VST3 Mitosis_Standalone

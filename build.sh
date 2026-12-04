@@ -31,7 +31,7 @@ if [ -n "${CCACHE_BIN}" ]; then
               -DCMAKE_CXX_COMPILER_LAUNCHER="${CCACHE_BIN}")
 fi
 
-"${CMAKE_BIN}" -S "${ROOT}" -B "${BUILD_DIR}" -DCMAKE_BUILD_TYPE=Release "${LAUNCHER[@]}"
+"${CMAKE_BIN}" -S "${ROOT}" -B "${BUILD_DIR}" -DCMAKE_BUILD_TYPE=Release -DMITOSIS_BUILD_ID="$(date +%Y.%m.%d)" "${LAUNCHER[@]}"
 "${CMAKE_BIN}" --build "${BUILD_DIR}" -j"${JOBS:-8}" \
     --target Mitosis_VST3 Mitosis_Standalone MitosisHostTest MitosisEngineHostTest
 
