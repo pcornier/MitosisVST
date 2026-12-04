@@ -46,6 +46,10 @@ public:
     void setUiState (const juce::String& json);
     juce::String getUiState() const;
     juce::String getUiStateForEditor() const;
+    // Global user preferences (not saved in the DAW project state).
+    juce::String getSettingsJson() const;
+    void setSettingsJson (const juce::String& json);
+    juce::var getSettings() const;
     // Unique per plugin instance: used to namespace the WebView localStorage.
     // The standalone keeps a stable id so its vault survives relaunches.
     juce::String getInstanceId() const;
@@ -108,6 +112,10 @@ private:
     mutable juce::CriticalSection stateLock;
     mutable juce::String instanceId;
     juce::String uiState;
+    mutable juce::CriticalSection settingsLock;
+    juce::var appSettings;
+    void loadSettings();
+    void saveSettings();
     std::atomic<int> stateVersion { 0 };
     std::atomic<int> patchSyncVersion { 0 };
     std::atomic<bool> uiActive { false };

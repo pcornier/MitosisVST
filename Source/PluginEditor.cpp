@@ -83,7 +83,13 @@ MitosisAudioProcessorEditor::MitosisAudioProcessorEditor (MitosisAudioProcessor&
     : AudioProcessorEditor (&p), processor (p)
 {
     processor.setUiActive (true);
-    setSize (1240, 953);
+    const auto initialSettings = processor.getSettings();
+    const double initialScale = juce::jlimit (0.8, 1.0,
+        (double) initialSettings.getProperty ("uiScale", 1.0));
+    setSize (juce::roundToInt (1240.0 * initialScale),
+             juce::roundToInt (953.0 * initialScale));
+    // No free resize at all. The UI scale presets change the editor size
+    // programmatically; the host may accept or ignore the request.
     setResizable (false, false);
 
     devDir = juce::File (MITOSIS_UI_DIR);
@@ -138,7 +144,8 @@ MitosisAudioProcessorEditor::MitosisAudioProcessorEditor (MitosisAudioProcessor&
     browser->goToURL (juce::WebBrowserComponent::getResourceProviderRoot()
                       + "?v=" + juce::String (juce::Time::getMillisecondCounter())
                       + "&instance=" + processor.getInstanceId());
-    browser->setBounds (getLocalBounds());
+    layoutInitialized = true;
+    applyLayout();
 
     startTimerHz (120);
 }
@@ -159,10 +166,32 @@ void MitosisAudioProcessorEditor::paint (juce::Graphics& g)
 
 void MitosisAudioProcessorEditor::resized()
 {
-    if (browser)
-        browser->setBounds (getLocalBounds());
-    else
+    if (browser == nullptr)
+    {
         fallback.setBounds (getLocalBounds().reduced (40));
+        return;
+    }
+    applyLayout();
+    layoutInitialized = true;
+}
+
+void MitosisAudioProcessorEditor::applyLayout()
+{
+    if (browser == nullptr)
+        return;
+
+    constexpr double baseW = 1240.0;
+    constexpr double baseH = 953.0;
+    // Never zoom above 100%: if a host lets the window grow, keep the UI at
+    // its native size and centre it.
+    const double scale = std::min (1.0, std::min (getWidth() / baseW, getHeight() / baseH));
+    const int cw = juce::roundToInt (baseW * scale);
+    const int ch = juce::roundToInt (baseH * scale);
+    browser->setBounds ((getWidth() - cw) / 2, (getHeight() - ch) / 2, cw, ch);
+
+    const juce::String js = "window.__mitosisSetZoom && window.__mitosisSetZoom("
+        + juce::String (scale, 6) + ");";
+    browser->evaluateJavascript (js, nullptr);
 }
 
 bool MitosisAudioProcessorEditor::openEmbeddedZip()
@@ -444,6 +473,14 @@ void MitosisAudioProcessorEditor::sendState()
     sendEvent (juce::var (obj));
 }
 
+void MitosisAudioProcessorEditor::sendSettings()
+{
+    auto* obj = new juce::DynamicObject();
+    obj->setProperty ("type", "settings");
+    obj->setProperty ("json", processor.getSettingsJson());
+    sendEvent (juce::var (obj));
+}
+
 void MitosisAudioProcessorEditor::sendMidiStatus()
 {
     auto* obj = new juce::DynamicObject();
@@ -468,6 +505,7 @@ void MitosisAudioProcessorEditor::handleBridgeEvent (const juce::var& payload)
         lastStateVersion = processor.getStateVersion();
         if (processor.getUiState().isNotEmpty())
             sendState();
+        sendSettings();
         sendMidiStatus();
         return;
     }
@@ -514,6 +552,17 @@ void MitosisAudioProcessorEditor::handleBridgeEvent (const juce::var& payload)
             processor.applyMasterSpecToParameters (master);
             syncLastParams();
         }
+        return;
+    }
+    if (op == "settings")
+    {
+        processor.setSettingsJson (getString (payload, "json"));
+        const auto settings = processor.getSettings();
+        const double scale = juce::jlimit (0.8, 1.0,
+            (double) settings.getProperty ("uiScale", 1.0));
+        setSize (juce::roundToInt (1240.0 * scale),
+                 juce::roundToInt (953.0 * scale));
+        sendSettings();
         return;
     }
     if (op == "pitchBend")

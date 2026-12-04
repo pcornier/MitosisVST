@@ -59,6 +59,7 @@ MitosisAudioProcessor::MitosisAudioProcessor()
                         .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "PARAMETERS", createLayout())
 {
+    loadSettings();
     gainParam = apvts.getRawParameterValue ("masterGain");
     chorusMixParam = apvts.getRawParameterValue ("chorusMix");
     phaserMixParam = apvts.getRawParameterValue ("phaserMix");
@@ -186,6 +187,118 @@ void MitosisAudioProcessor::setUiState (const juce::String& json)
 {
     const juce::ScopedLock sl (stateLock);
     uiState = json;
+}
+
+namespace
+{
+juce::File mitosisSettingsFile()
+{
+    auto dir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                   .getChildFile ("MITOSIS");
+    dir.createDirectory();
+    return dir.getChildFile ("settings.json");
+}
+
+juce::var mitosisDefaultSettings()
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("theme", "cyan");
+    o->setProperty ("uiScale", 1.0);
+    o->setProperty ("customCss", "");
+    o->setProperty ("dcBlock", true);
+    return juce::var (o);
+}
+
+juce::var mitosisSanitizeSettings (const juce::var& v)
+{
+    auto out = mitosisDefaultSettings();
+    if (! v.isObject())
+        return out;
+
+    auto* src = v.getDynamicObject();
+    auto* dst = out.getDynamicObject();
+    if (src == nullptr || dst == nullptr)
+        return out;
+
+    auto theme = src->getProperty ("theme").toString();
+    if (theme != "amber" && theme != "violet" && theme != "cyan"
+        && theme != "emerald" && theme != "blue" && theme != "rose")
+        theme = "cyan";
+    dst->setProperty ("theme", theme);
+
+    auto scale = (double) src->getProperty ("uiScale");
+    if (! std::isfinite (scale))
+        scale = 1.0;
+    dst->setProperty ("uiScale", juce::jlimit (0.8, 1.0, scale));
+
+    auto css = src->getProperty ("customCss").toString();
+    if (css.length() > 262144)
+        css = css.substring (0, 262144);
+    dst->setProperty ("customCss", css);
+
+    const bool dc = src->hasProperty ("dcBlock")
+        ? (bool) src->getProperty ("dcBlock") : true;
+    dst->setProperty ("dcBlock", dc);
+    return out;
+}
+} // namespace
+
+void MitosisAudioProcessor::loadSettings()
+{
+    auto settings = mitosisDefaultSettings();
+    const auto file = mitosisSettingsFile();
+    if (file.existsAsFile())
+    {
+        const auto parsed = juce::JSON::parse (file.loadFileAsString());
+        if (parsed.isObject())
+            settings = mitosisSanitizeSettings (parsed);
+    }
+    {
+        const juce::ScopedLock sl (settingsLock);
+        appSettings = settings;
+    }
+    engine.setDcBlock ((bool) settings.getProperty ("dcBlock", true));
+}
+
+void MitosisAudioProcessor::saveSettings()
+{
+    juce::var settings;
+    {
+        const juce::ScopedLock sl (settingsLock);
+        settings = appSettings;
+    }
+    mitosisSettingsFile().replaceWithText (juce::JSON::toString (settings));
+}
+
+juce::var MitosisAudioProcessor::getSettings() const
+{
+    const juce::ScopedLock sl (settingsLock);
+    return mitosisSanitizeSettings (appSettings);
+}
+
+juce::String MitosisAudioProcessor::getSettingsJson() const
+{
+    auto settings = getSettings();
+    if (auto* obj = settings.getDynamicObject())
+    {
+        obj->setProperty ("version", juce::String (MITOSIS_VERSION));
+        obj->setProperty ("buildDate", juce::String (__DATE__));
+    }
+    return juce::JSON::toString (settings);
+}
+
+void MitosisAudioProcessor::setSettingsJson (const juce::String& json)
+{
+    const auto parsed = juce::JSON::parse (json);
+    if (! parsed.isObject())
+        return;
+    const auto settings = mitosisSanitizeSettings (parsed);
+    {
+        const juce::ScopedLock sl (settingsLock);
+        appSettings = settings;
+    }
+    engine.setDcBlock ((bool) settings.getProperty ("dcBlock", true));
+    saveSettings();
 }
 
 juce::String MitosisAudioProcessor::getInstanceId() const

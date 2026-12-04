@@ -90,6 +90,12 @@
             background: none;
             box-shadow: none;
         }
+        /* Align every page header on the Breeder Grid outer padding. */
+        #view-synth > .module-box:first-child,
+        #view-parents > .breeder-bar:first-child {
+            padding-left: 0;
+            padding-right: 0;
+        }
         .parents-row {
             display: flex;
             align-items: center;
@@ -371,6 +377,62 @@
             0% { background: rgba(251, 191, 36, 0.28); }
             100% { background: transparent; }
         }
+        /* Themes (accent only). The custom CSS is injected after this block. */
+        :root { --accent: #00e5ff; --accent-2: #21d6e5; --accent-dark: #0891b2; }
+        [data-accent="emerald"] { --accent: #34d399; --accent-2: #6ee7b7; --accent-dark: #047857; }
+        [data-accent="blue"] { --accent: #60a5fa; --accent-2: #93c5fd; --accent-dark: #1d4ed8; }
+        [data-accent="violet"] { --accent: #b388ff; --accent-2: #d7b8ff; --accent-dark: #6f42c1; }
+        [data-accent="rose"] { --accent: #fb7185; --accent-2: #fda4af; --accent-dark: #be123c; }
+        [data-accent="amber"] { --accent: #ffb020; --accent-2: #ffd166; --accent-dark: #a86a00; }
+        .knob-arc { stroke: var(--accent) !important; }
+        .knob-mod-arc, .knob-mod-range { stroke: var(--accent-2) !important; }
+
+        /* Theme selector: one horizontal bar, slanted separators. */
+        .theme-segments {
+            display: flex;
+            align-items: stretch;
+            width: 300px;
+            height: 19px;
+            background: #222733;
+            overflow: hidden;
+        }
+        .theme-segment {
+            flex: 1 1 0;
+            min-width: 0;
+            padding: 0 4px;
+            border: 0 !important;
+            background: transparent;
+            color: var(--sw);
+            font-family: inherit;
+            font-size: 9px;
+            font-weight: 700;
+            letter-spacing: 0.02em;
+            text-transform: uppercase;
+            cursor: pointer;
+            clip-path: polygon(7px 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
+        }
+        .theme-segment:first-child {
+            clip-path: polygon(0 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
+        }
+        .theme-segment:last-child {
+            clip-path: polygon(7px 0, 100% 0, 100% 100%, 0 100%);
+        }
+        .theme-segment + .theme-segment { margin-left: -7px; }
+        .theme-segment.active {
+            background: var(--sw);
+            color: #07090d;
+        }
+        .theme-segment:not(.active):hover { background: rgba(255,255,255,0.06); }
+        .text-cyan-300, .text-cyan-400, .text-cyan-500 { color: var(--accent) !important; }
+        .bg-cyan-500 { background-color: var(--accent) !important; }
+        .bg-cyan-400 { background-color: var(--accent-2) !important; }
+        .border-cyan-500, .border-cyan-400 { border-color: var(--accent) !important; }
+        [data-accent] .perf-toggle.active:not(.arp):not(.midi):not(.filter-src) {
+            background: linear-gradient(180deg, var(--accent) 0%, var(--accent-dark) 100%) !important;
+            color: #071018 !important;
+            box-shadow: 0 0 10px rgba(0,0,0,0.25) !important;
+        }
+
         /* TIME / DIV / RATE : largeur fixe pour que le mini-knob ne se
            déplace pas quand le libellé change (SYNC on/off). */
         #amp-div-label,
@@ -739,6 +801,7 @@
 
         <!-- AUDIO & STATUS -->
         <div class="flex items-center gap-2.5 ml-auto">
+            <button id="btn-settings" class="perf-toggle" title="Settings">SETTINGS</button>
             <div class="flex items-center gap-2" title="Master gain">
                 <span class="text-[10px] font-mono-tech text-gray-400">GAIN</span>
                 <div id="gain-knob"></div>
@@ -1173,7 +1236,64 @@
             </div>
         </div>
     </main>
+
+    <!-- ========================================================= -->
+    <!-- VIEW 5: SETTINGS                                           -->
+    <!-- ========================================================= -->
+    <main id="view-settings" class="view-hidden p-2.5 flex flex-col gap-3">
+        <div class="flex items-center justify-between py-2">
+            <div class="flex items-center gap-3">
+                <button id="btn-settings-back" class="px-2.5 py-1 rounded bg-[#222733] hover:bg-[#2c3342] text-[10px] font-semibold text-cyan-300 transition" title="Back">← BACK</button>
+                <span class="text-xs font-extrabold tracking-wider text-cyan-400">SETTINGS // PREFERENCES</span>
+            </div>
+            <span class="text-[10px] font-mono-tech text-gray-500">GLOBAL</span>
+        </div>
+
+        <div class="flex flex-col gap-4 pt-3">
+            <section class="flex flex-col gap-1">
+                <span class="text-[11px] font-mono-tech uppercase tracking-wider text-cyan-300">INTERFACE</span>
+
+                <div class="flex items-center justify-between gap-4 py-1">
+                    <span id="theme-css-label" class="text-[10px] font-mono-tech text-gray-400">THEME</span>
+                    <div id="theme-buttons" class="theme-segments">
+                        <button data-theme="emerald" class="theme-segment" style="--sw:#34d399">MINT</button>
+                        <button data-theme="cyan" class="theme-segment active" style="--sw:#00e5ff">CYAN</button>
+                        <button data-theme="blue" class="theme-segment" style="--sw:#60a5fa">BLUE</button>
+                        <button data-theme="violet" class="theme-segment" style="--sw:#b388ff">VIOLET</button>
+                        <button data-theme="rose" class="theme-segment" style="--sw:#fb7185">ROSE</button>
+                        <button data-theme="amber" class="theme-segment" style="--sw:#ffb020">AMBER</button>
+                    </div>
+                </div>
+                <input id="theme-css-input" type="file" accept=".css,text/css" class="hidden">
+
+                <div class="flex items-center justify-between gap-4 py-1">
+                    <span class="text-[11px] font-mono-tech text-gray-400">UI SCALE</span>
+                    <div id="scale-buttons" class="flex items-center gap-1">
+                        <button data-scale="0.8" class="perf-toggle">80%</button>
+                        <button data-scale="0.9" class="perf-toggle">90%</button>
+                        <button data-scale="1" class="perf-toggle active">100%</button>
+                    </div>
+                </div>
+                <div class="text-[10px] font-mono-tech text-gray-600">The window keeps a fixed 1240×953 layout; the UI is zoomed, never reflowed.</div>
+            </section>
+
+            <section class="flex flex-col gap-1">
+                <span class="text-[11px] font-mono-tech uppercase tracking-wider text-cyan-300">AUDIO</span>
+                <div class="flex items-center justify-between gap-4 py-1">
+                    <span class="text-[11px] font-mono-tech text-gray-400">DC BLOCKER</span>
+                    <button id="btn-dc-block" class="perf-toggle active">ON</button>
+                </div>
+                <div class="text-[10px] font-mono-tech text-gray-600 leading-relaxed">Removes DC offset from the master output. Transparent in normal use.</div>
+            </section>
+
+            <section class="flex flex-col gap-1">
+                <span class="text-[11px] font-mono-tech uppercase tracking-wider text-cyan-300">ABOUT</span>
+                <div id="about-info" class="text-[11px] font-mono-tech text-gray-400 leading-relaxed">—</div>
+            </section>
+        </div>
+    </main>
     </div>
+
 
     <!-- ========================================================= -->
     <!-- BOTTOM PERFORMANCE KEYBOARD & OSCILLOSCOPE                -->
@@ -1381,6 +1501,9 @@ const MITOSIS_INSTANCE_ID = (() => {
     } catch (e) { return 'default'; }
 })();
 const VAULT_STORAGE_KEY = `mitosis.${MITOSIS_INSTANCE_ID}.vault.v1`;
+const SETTINGS_STORAGE_KEY = 'mitosis.settings.v1';
+let appSettings = { theme: 'cyan', uiScale: 1, customCss: '', dcBlock: true };
+let settingsInfo = { version: '', buildDate: '' };
 let vaultEntries = new Array(VAULT_CAPACITY).fill(null); // { genome }
 let vaultPlayMode = 'breeder'; // instrument | kit | breeder
 let vaultSelectedSlot = null;
@@ -13192,6 +13315,97 @@ function openSynthEditor(idx) {
     renderModMatrix();
 }
 
+function normalizeAppSettings(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const out = {
+        theme: ['cyan', 'emerald', 'blue', 'violet', 'rose', 'amber'].includes(src.theme) ? src.theme : 'cyan',
+        uiScale: Math.max(0.8, Math.min(1, Number(src.uiScale) || 1)),
+        customCss: typeof src.customCss === 'string' ? src.customCss.slice(0, 262144) : '',
+        dcBlock: src.dcBlock !== false
+    };
+    return out;
+}
+
+function sanitizeCustomCss(css) {
+    return String(css || '')
+        .replace(/@import[^;]+;/gi, '')
+        .replace(/url\(\s*(['"]?)https?:[^)]*\)/gi, 'none');
+}
+
+function applyTheme(theme) {
+    const value = ['cyan', 'emerald', 'blue', 'violet', 'rose', 'amber'].includes(theme) ? theme : 'cyan';
+    document.documentElement.dataset.accent = value;
+    document.querySelectorAll('#theme-buttons [data-theme]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.theme === value);
+    });
+}
+
+function applyZoom(scale) {
+    const value = Math.max(0.8, Math.min(1, Number(scale) || 1));
+    document.documentElement.style.zoom = String(value);
+}
+
+function applyCustomCss(css) {
+    let style = document.getElementById('mitosis-custom-theme');
+    if (!style) {
+        style = document.createElement('style');
+        style.id = 'mitosis-custom-theme';
+        document.head.appendChild(style);
+    }
+    const clean = sanitizeCustomCss(css);
+    style.textContent = clean;
+}
+
+function renderSettingsUi() {
+    const dc = document.getElementById('btn-dc-block');
+    if (dc) {
+        dc.classList.toggle('active', !!appSettings.dcBlock);
+        dc.textContent = appSettings.dcBlock ? 'ON' : 'OFF';
+    }
+    document.querySelectorAll('#scale-buttons [data-scale]').forEach(btn => {
+        btn.classList.toggle('active', Math.abs(Number(btn.dataset.scale) - appSettings.uiScale) < 0.001);
+    });
+    applyTheme(appSettings.theme);
+    const about = document.getElementById('about-info');
+    if (about) {
+        const v = settingsInfo.version || '—';
+        const b = settingsInfo.buildDate || '—';
+        about.textContent = `MITOSIS ${v} · built ${b}`;
+    }
+}
+
+function applyAppSettings(json) {
+    let data = json;
+    if (typeof data === 'string') {
+        try { data = JSON.parse(data); } catch (e) { return; }
+    }
+    if (!data || typeof data !== 'object') return;
+    appSettings = normalizeAppSettings(data);
+    settingsInfo = {
+        version: data.version || settingsInfo.version || '',
+        buildDate: data.buildDate || settingsInfo.buildDate || ''
+    };
+    applyTheme(appSettings.theme);
+    applyZoom(appSettings.uiScale);
+    applyCustomCss(appSettings.customCss);
+    renderSettingsUi();
+}
+
+function saveAppSettings() {
+    try { localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(appSettings)); } catch (e) {}
+    if (typeof window.__mitosisSendSettings === 'function') {
+        window.__mitosisSendSettings(JSON.stringify(appSettings));
+    }
+}
+
+function loadLocalSettings() {
+    try {
+        const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+        if (raw) applyAppSettings(raw);
+        else applyAppSettings(appSettings);
+    } catch (e) { applyAppSettings(appSettings); }
+}
+
 function switchView(viewName) {
     if (parentEditIndex >= 0 && viewName !== 'synth') syncParentEdit();
     currentViewName = viewName;
@@ -13200,11 +13414,15 @@ function switchView(viewName) {
     document.getElementById('view-vault').classList.toggle('view-hidden', viewName !== 'vault');
     document.getElementById('view-parents').classList.toggle('view-hidden', viewName !== 'parents');
     document.getElementById('view-arpseq').classList.toggle('view-hidden', viewName !== 'arpseq');
+    document.getElementById('view-settings').classList.toggle('view-hidden', viewName !== 'settings');
     if (viewName === 'synth') startSynthVisuals();
     else stopSynthVisuals();
     if (viewName === 'vault') renderVault();
     if (viewName === 'parents') renderParents();
     if (viewName === 'arpseq') renderArpSequencer();
+    if (viewName === 'settings') renderSettingsUi();
+    const settingsBtn = document.getElementById('btn-settings');
+    if (settingsBtn) settingsBtn.classList.toggle('active', viewName === 'settings');
     const arpSeqTab = document.getElementById('btn-arp-sequences');
     if (arpSeqTab) arpSeqTab.classList.toggle('active', viewName === 'arpseq');
     const activeCls = 'px-2.5 py-1 rounded text-[11px] font-semibold tracking-wide bg-cyan-500 text-black shadow transition';
@@ -15175,6 +15393,62 @@ function applyMasterFxParamsSafe() {
     if (g) updateMasterFxParams(g);
 }
 
+/* Settings page wiring. Runs after the DOM is built (script is at </body>). */
+(function initSettingsUi() {
+    window.__mitosisSetZoom = applyZoom;
+
+    const openSettings = () => switchView(currentViewName === 'settings' ? 'grid' : 'settings');
+    const back = () => switchView('grid');
+    document.getElementById('btn-settings')?.addEventListener('click', openSettings);
+    document.getElementById('btn-settings-back')?.addEventListener('click', back);
+
+    document.querySelectorAll('#theme-buttons [data-theme]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            appSettings.theme = btn.dataset.theme;
+            appSettings.customCss = '';
+            applyCustomCss('');
+            applyTheme(appSettings.theme);
+            saveAppSettings();
+            renderSettingsUi();
+        });
+    });
+
+    document.querySelectorAll('#scale-buttons [data-scale]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            appSettings.uiScale = Number(btn.dataset.scale) || 1;
+            applyZoom(appSettings.uiScale);
+            saveAppSettings();
+            renderSettingsUi();
+        });
+    });
+
+    document.getElementById('btn-dc-block')?.addEventListener('click', () => {
+        appSettings.dcBlock = !appSettings.dcBlock;
+        saveAppSettings();
+        renderSettingsUi();
+    });
+
+    const cssInput = document.getElementById('theme-css-input');
+    const cssLabel = document.getElementById('theme-css-label');
+    cssLabel?.addEventListener('click', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.altKey) cssInput?.click();
+    });
+    cssInput?.addEventListener('change', async () => {
+        const file = cssInput.files && cssInput.files[0];
+        if (!file) return;
+        try {
+            const text = await file.text();
+            appSettings.customCss = text.slice(0, 262144);
+            applyCustomCss(appSettings.customCss);
+            saveAppSettings();
+        } catch (e) {
+            console.warn('Theme CSS load failed', e);
+        }
+        cssInput.value = '';
+    });
+    loadLocalSettings();
+})();
+
 window.__mitosisScope = {
     get population() { return population; },
     get activeEditorIndex() { return activeEditorIndex; },
@@ -15217,6 +15491,7 @@ window.__mitosisScope = {
     get analyserNode() { return analyserNode; },
     ensureAudio, buildVoiceSpec: mitosisVoiceSpec, buildMasterSpec: mitosisMasterSpec,
     exportState: mitosisExportState, importState: mitosisImportState,
+    applySettings: applyAppSettings,
     handleMidiMessage, noteOn, noteOff, lfoField, setPlayhead, ensureEnvPlayhead,
     drawLfoCurve, refreshFxBypassVisual, switchView, setVaultCurrentInstrument,
     helpers: {

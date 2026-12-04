@@ -4,6 +4,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_dsp/juce_dsp.h>
 #include <memory>
+#include <atomic>
 
 namespace mitosis
 {
@@ -21,6 +22,11 @@ public:
     void process (juce::AudioBuffer<float>& buffer, const MasterSpec& spec,
                   const float* envA, const float* envB, const float* env2, const float* env3,
                   const float* lfo1, const float* lfo2);
+
+    void setDcBlockEnabled (bool enabled) noexcept
+    {
+        dcBlockEnabled.store (enabled, std::memory_order_relaxed);
+    }
 
     int getLatencySamples() const noexcept
     {
@@ -70,6 +76,7 @@ private:
     void processCompressor (juce::AudioBuffer<float>& buffer, const MasterSpec& spec);
     void processWidth (juce::AudioBuffer<float>& buffer, const MasterSpec& spec);
     void processMonoBass (juce::AudioBuffer<float>& buffer);
+    void processDcBlock (juce::AudioBuffer<float>& buffer);
     void processLimiter (juce::AudioBuffer<float>& buffer, const MasterSpec& spec,
                          const std::vector<float>* mods);
 
@@ -78,6 +85,9 @@ private:
                           const float* lfo1, const float* lfo2);
 
     double sr = 48000.0;
+    std::atomic<bool> dcBlockEnabled { true };
+    double dcCoeff = 0.999;
+    float dcX1[2] {}, dcY1[2] {};
     int maxBlock = 512;
 
     // phase rotator

@@ -20,6 +20,8 @@ private:
     void sendTelemetry();
     void sendMidiBatch();
     void sendState();
+    void sendSettings();
+    void applyLayout();
     void sendMidiStatus();
     void sendParams();
     void syncLastParams();
@@ -34,6 +36,7 @@ private:
     juce::File devDir;
 
     bool uiReady = false;
+    bool layoutInitialized = false;
     int lastStateVersion = -1;
     int lastPatchSyncVersion = 0;
     int tick = 0;

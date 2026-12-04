@@ -20,6 +20,7 @@ public:
 
     void prepare (double sampleRate, int maxBlockSize);
     void reset();
+    void setDcBlock (bool enabled) noexcept { masterFx.setDcBlockEnabled (enabled); }
 
     // ---- Control API (message thread) -------------------------------------
     void noteOn (const VoiceSpec& spec, const juce::String& key, int voiceId);

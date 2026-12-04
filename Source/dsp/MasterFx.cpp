@@ -8,6 +8,9 @@ void MasterFx::prepare (double sampleRate, int maxBlockSize)
     sr = sampleRate;
     maxBlock = std::max (32, maxBlockSize);
 
+    dcCoeff = std::exp (-2.0 * juce::MathConstants<double>::twoPi * 5.0 / std::max (1.0, sr));
+    for (int ch = 0; ch < 2; ++ch) { dcX1[ch] = 0.0f; dcY1[ch] = 0.0f; }
+
     for (int ch = 0; ch < 2; ++ch)
     {
         for (auto& tap : chorusTaps[ch])
@@ -96,6 +99,7 @@ void MasterFx::reset()
     delayToneL.reset(); delayToneR.reset(); delayDcL.reset(); delayDcR.reset();
     sideBassLpf.reset();
     comp.reset(); limiter.reset();
+    for (int ch = 0; ch < 2; ++ch) { dcX1[ch] = 0.0f; dcY1[ch] = 0.0f; }
     compGainSmoothed = 1.0f;
     limiterGainSmoothed = 1.0f;
     satOversampler.reset();
@@ -287,6 +291,7 @@ void MasterFx::process (juce::AudioBuffer<float>& buffer, const MasterSpec& spec
     processCompressor (buffer, spec);
     processWidth (buffer, spec);
     processMonoBass (buffer);
+    processDcBlock (buffer);
     processLimiter (buffer, spec, mods);
 }
 
@@ -727,6 +732,32 @@ void MasterFx::processMonoBass (juce::AudioBuffer<float>& buffer)
         side -= sideLow; // keep only the side above the crossover
         l[i] = mid + side;
         r[i] = mid - side;
+    }
+}
+
+void MasterFx::processDcBlock (juce::AudioBuffer<float>& buffer)
+{
+    if (! dcBlockEnabled.load (std::memory_order_relaxed))
+        return;
+
+    const int n = buffer.getNumSamples();
+    const int channels = std::min (2, buffer.getNumChannels());
+    const float r = (float) dcCoeff;
+    for (int ch = 0; ch < channels; ++ch)
+    {
+        auto* data = buffer.getWritePointer (ch);
+        float x1 = dcX1[ch];
+        float y1 = dcY1[ch];
+        for (int i = 0; i < n; ++i)
+        {
+            const float x = data[i];
+            const float y = x - x1 + r * y1;
+            x1 = x;
+            y1 = y;
+            data[i] = y;
+        }
+        dcX1[ch] = x1;
+        dcY1[ch] = y1;
     }
 }
 

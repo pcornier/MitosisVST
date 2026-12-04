@@ -915,6 +915,17 @@
         }, 200);
     });
 
+    // Global user preferences (theme, UI scale, DC blocker) come from the
+    // processor, not from the DAW project state.
+    N.on('settings', (msg) => {
+        if (!msg || !msg.json) return;
+        try { S.applySettings(msg.json); } catch (err) { console.warn('[MITOSIS] settings import', err); }
+    });
+
+    window.__mitosisSendSettings = function (json) {
+        try { N.send('settings', { json }); } catch (err) {}
+    };
+
     // ---------------------------------------------------------------------
     // Startup / state persistence
     // ---------------------------------------------------------------------
