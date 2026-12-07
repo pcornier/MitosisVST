@@ -328,7 +328,8 @@ target_include_directories(MitosisEngineHostTest PRIVATE Source)
 target_compile_definitions(MitosisEngineHostTest PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
-    JUCE_STANDALONE_APPLICATION=1)
+    JUCE_STANDALONE_APPLICATION=1
+    MITOSIS_UI_DIR="${MITOSIS_UI_DIR}")
 
 target_link_libraries(MitosisEngineHostTest PRIVATE
     juce::juce_audio_utils

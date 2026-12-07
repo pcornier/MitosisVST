@@ -209,7 +209,7 @@ int main()
 
     // Factory wavetables must actually load and produce different timbres.
     {
-        juce::File bin ("/home/pierco/vst/MitosisVST/Resources/ui/wavetables.bin");
+        juce::File bin (juce::String (MITOSIS_UI_DIR) + "/wavetables.bin");
         juce::MemoryBlock data;
         const bool loaded = bin.loadFileAsData (data);
         check (loaded, "factory wavetables file is readable", (double) data.getSize());
@@ -246,8 +246,9 @@ int main()
 
     // Diagnose the GLASS_43 level swell with the real patch specs.
     {
-        juce::File vf ("/tmp/opencode/glass_voice.json");
-        juce::File mf ("/tmp/opencode/glass_master.json");
+        const auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory);
+        juce::File vf (tempDir.getChildFile ("glass_voice.json"));
+        juce::File mf (tempDir.getChildFile ("glass_master.json"));
         if (vf.existsAsFile() && mf.existsAsFile())
         {
             auto voice = SpecParser::voice (juce::JSON::parse (vf.loadFileAsString()));
@@ -307,7 +308,8 @@ int main()
                           << " maxStep=" << maxRatio << " at " << (maxAt * 512 / 48000.0) << "s\n";
             };
 
-            renderEnv (master, voice, "full", "/tmp/opencode/glass_after.f32");
+            const auto afterPath = tempDir.getChildFile ("glass_after.f32").getFullPathName();
+            renderEnv (master, voice, "full", afterPath.toRawUTF8());
             auto m2 = master; m2.comp.mix = 0.0f; renderEnv (m2, voice, "no comp");
             auto m3 = master; m3.delay.mix = 0.0f; renderEnv (m3, voice, "no delay");
             auto m4 = master; m4.reverb.mix = 0.0f; renderEnv (m4, voice, "no reverb");

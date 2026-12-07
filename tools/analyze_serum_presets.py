@@ -12,6 +12,7 @@ import math
 import os
 import statistics
 import struct
+import tempfile
 import zlib
 from collections import Counter, defaultdict
 
@@ -178,8 +179,8 @@ def report(rows):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("root", nargs="?", default="/home/pierco/vst/serum_presets")
-    ap.add_argument("--json", default="/tmp/opencode/serum_analysis.json")
+    ap.add_argument("root", nargs="?", default=os.environ.get("SERUM_PRESETS_DIR", "serum_presets"))
+    ap.add_argument("--json", default=os.path.join(tempfile.gettempdir(), "mitosis_serum_analysis.json"))
     args = ap.parse_args()
     paths = []
     for dirpath, _, filenames in os.walk(args.root):
